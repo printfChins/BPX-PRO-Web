@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102b2c">
+  <meta name="description" content="透過 Web Bluetooth 更新 BRD BPX PRO 的 ESP32-C3 韌體。">
+  <title>BRD BPX PRO｜韌體更新</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap">
+      <div class="wordmark"><strong>BRD</strong><span>BPX PRO</span></div>
+      <div class="intro">
+        <div>
+          <h1>韌體更新</h1>
+          <p>使用藍牙將韌體傳送到 BRD BPX PRO。</p>
+        </div>
+        <a class="download" href="./firmware/BRD_BPX_PRO_IDF.bin" download>下載 OTA 韌體 <span>.bin</span></a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap layout">
+    <div class="workspace">
+      <section class="panel" aria-labelledby="device-title">
+        <div class="panel-heading">
+          <h2 id="device-title">裝置連線</h2>
+          <span id="connection" class="connection" aria-live="polite">尚未連線</span>
+        </div>
+        <p id="device-detail" class="detail">在裝置上開啟 BLE CONNECT，再從藍牙清單選擇裝置。</p>
+        <div class="actions">
+          <button id="connect" type="button" disabled>連線裝置</button>
+          <button id="disconnect" type="button" hidden>中斷連線</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="firmware-title">
+        <h2 id="firmware-title">韌體檔案</h2>
+        <p id="file-detail" class="file-detail" aria-live="polite">尚未選擇韌體</p>
+        <div class="actions">
+          <button id="bundled" type="button" disabled>使用內附韌體</button>
+          <button id="choose-file" type="button" disabled>選擇本機 .bin</button>
+          <input id="file" type="file" accept=".bin" hidden>
+        </div>
+      </section>
+
+      <section class="panel transfer" aria-labelledby="update-title">
+        <div class="panel-heading">
+          <h2 id="update-title">更新進度</h2>
+          <span id="percent" class="percent" aria-hidden="true">0%</span>
+        </div>
+        <progress id="progress" max="100" value="0" aria-label="韌體更新進度">0%</progress>
+        <p id="feedback" class="feedback" role="status">連線並選擇韌體後即可開始。</p>
+        <p id="bytes" class="transfer-bytes" hidden></p>
+        <div class="actions">
+          <button id="update" class="primary" type="button" disabled>開始更新</button>
+          <button id="cancel" type="button" hidden>取消更新</button>
+        </div>
+        <noscript><p>請啟用 JavaScript 以使用藍牙更新。</p></noscript>
+      </section>
+    </div>
+
+    <aside class="help" aria-labelledby="help-title">
+      <h2 id="help-title">裝置準備</h2>
+      <ol>
+        <li>確認電量至少 20%，並停止轉速量測。</li>
+        <li>在主畫面長按約 1 秒後放開，進入 <kbd>FUNCTIONS</kbd>。</li>
+        <li>選擇 <kbd>BLE CONNECT</kbd>，再連線到 <strong>BEYBLADE_TOOL01</strong>。</li>
+      </ol>
+      <p>傳輸時請將裝置放在附近並保持本頁開啟。更新完成後，若螢幕熄滅，請長按電源鍵開機。</p>
+      <p class="browser-note">請使用支援 Web Bluetooth 的 Chrome 或 Edge，並從 HTTPS 網址開啟。</p>
+    </aside>
+  </main>
+</body>
+</html>
