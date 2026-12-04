@@ -1,11 +1,17 @@
 import { DEVICE_NAME, OTA_SERVICE, SLOT_SIZE, OtaClient, inspectFirmware } from './ota.mjs';
+import { APP_IMAGE, flashUsbFirmware, loadUsbImages, loadUsbManifest } from './usb.mjs';
 
-const bundledName = 'BRD_BPX_PRO_IDF.bin';
 const browserReady = window.isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
+const serialReady = window.isSecureContext && typeof navigator.serial?.requestPort === 'function';
+const byId = id => document.getElementById(id);
 const controls = Object.fromEntries([
   'connect', 'disconnect', 'connection', 'device-detail', 'bundled', 'choose-file', 'file',
   'file-detail', 'percent', 'progress', 'feedback', 'bytes', 'update', 'cancel',
-].map(id => [id, document.getElementById(id)]));
+].map(id => [id, byId(id)]));
+const usb = Object.fromEntries([
+  'connection', 'percent', 'progress', 'feedback', 'bytes', 'update',
+].map(id => [id, byId(`usb-${id}`)]));
+const modeSelector = byId('mode-selector');
 const number = new Intl.NumberFormat('zh-TW');
 let device;
 let client;
@@ -15,18 +21,20 @@ let connecting = false;
 let loading = false;
 let transfer;
 let stage = 'idle';
+let usbManifest;
+let usbBusy = false;
 
-function feedback(message, tone = 'info') {
-  controls.feedback.textContent = message;
-  controls.feedback.dataset.tone = tone;
+function feedback(message, tone = 'info', panel = controls) {
+  panel.feedback.textContent = message;
+  panel.feedback.dataset.tone = tone;
 }
 
-function progress(offset, total = 0, complete = false) {
+function progress(offset, total = 0, complete = false, panel = controls) {
   const percent = complete ? 100 : total ? Math.min(99, Math.floor(offset * 100 / total)) : 0;
-  controls.progress.value = percent;
-  controls.percent.textContent = `${percent}%`;
-  controls.bytes.hidden = !total;
-  controls.bytes.textContent = total ? `${number.format(offset)} / ${number.format(total)} bytes` : '';
+  panel.progress.value = percent;
+  panel.percent.textContent = `${percent}%`;
+  panel.bytes.hidden = !total;
+  panel.bytes.textContent = total ? `${number.format(offset)} / ${number.format(total)} bytes` : '';
 }
 
 function selectionFeedback() {
@@ -39,7 +47,7 @@ function selectionFeedback() {
 
 function render() {
   const connected = Boolean(client?.connected && deviceInfo);
-  const locked = Boolean(transfer || (stage === 'complete' && connected));
+  const locked = Boolean(usbBusy || transfer || (stage === 'complete' && connected));
   controls.connection.textContent = connected ? '已連線' : connecting ? '連線中' : '尚未連線';
   controls.connection.dataset.connected = connected;
   if (connected) {
@@ -69,7 +77,18 @@ function render() {
     ? '重新檢查並更新' : '開始更新';
   controls.cancel.hidden = !transfer || stage === 'verifying';
   controls.cancel.disabled = Boolean(transfer?.signal.aborted);
+  modeSelector.disabled = connecting || locked;
+  usb.update.disabled = !serialReady || !usbManifest || connecting || locked;
 }
+
+function showSelectedMethod() {
+  const useUsb = byId('mode-usb').checked;
+  byId('ble-workspace').hidden = useUsb;
+  byId('ble-help').hidden = useUsb;
+  byId('usb-workspace').hidden = !useUsb;
+  byId('usb-help').hidden = !useUsb;
+}
+modeSelector.addEventListener('change', showSelectedMethod);
 
 function releaseDevice() {
   const previous = device;
@@ -144,8 +163,8 @@ async function loadFirmware(name, read) {
   }
 }
 
-controls.bundled.addEventListener('click', () => loadFirmware(bundledName, async () => {
-  const response = await fetch(`./firmware/${bundledName}`, { cache: 'no-cache' });
+controls.bundled.addEventListener('click', () => loadFirmware(APP_IMAGE, async () => {
+  const response = await fetch(`./firmware/${APP_IMAGE}`, { cache: 'no-cache' });
   if (!response.ok) throw new Error('無法下載內附韌體，請重試或選擇本機 .bin。');
   return response.arrayBuffer();
 }));
@@ -211,4 +230,72 @@ controls.cancel.addEventListener('click', () => {
   render();
 });
 
+const usbStages = {
+  connecting: ['連線中', '正在辨識 ESP32-C3 與 Flash 容量…'],
+  writing: ['燒錄中', '正在寫入與校驗韌體，請保持 USB 連線。'],
+  restarting: ['已寫入', '驗證完成，正在重新啟動裝置…'],
+};
+
+usb.update.addEventListener('click', async () => {
+  if (!serialReady || !usbManifest || usbBusy || transfer || connecting) return;
+  usbBusy = true;
+  let choosingPort = true;
+  usb.connection.textContent = '等待選擇';
+  usb.connection.dataset.connected = 'false';
+  feedback('請選擇 BRD BPX PRO 的 USB 序列埠。', 'info', usb);
+  progress(0, 0, false, usb);
+  window.addEventListener('beforeunload', preventExit);
+  render();
+  try {
+    const port = await navigator.serial.requestPort();
+    choosingPort = false;
+    if (device) {
+      releaseDevice();
+      feedback('已釋放藍牙連線。使用藍牙更新時請重新連線。');
+    }
+    usb.connection.textContent = '準備韌體';
+    feedback('正在下載並檢查內附的 USB 燒錄檔案…', 'info', usb);
+    const images = await loadUsbImages(usbManifest);
+    const total = images.reduce((sum, image) => sum + image.data.length, 0);
+    const result = await flashUsbFirmware(port, images, {
+      onStage: step => {
+        const [status, message] = usbStages[step];
+        usb.connection.textContent = status;
+        usb.connection.dataset.connected = String(step === 'writing');
+        feedback(message, 'info', usb);
+      },
+      onProgress: (written, size) => progress(written, size, false, usb),
+    });
+    usb.connection.textContent = '燒錄完成';
+    progress(total, total, true, usb);
+    feedback(result.restarted
+      ? '韌體已寫入並驗證。若螢幕熄滅，請長按電源鍵開機。'
+      : '韌體已寫入並驗證。請重新啟動裝置。', 'success', usb);
+  } catch (error) {
+    const cancelled = choosingPort && error.name === 'NotFoundError';
+    usb.connection.textContent = cancelled ? '尚未連線' : '燒錄未完成';
+    feedback(cancelled ? '已取消選擇序列埠。' : `USB 更新失敗。${error.message}`,
+      cancelled ? 'info' : 'error', usb);
+  } finally {
+    usbBusy = false;
+    usb.connection.dataset.connected = 'false';
+    window.removeEventListener('beforeunload', preventExit);
+    render();
+  }
+});
+
+loadUsbManifest().then(manifest => {
+  usbManifest = manifest;
+  const app = manifest.parts.find(part => part.file === APP_IMAGE);
+  byId('bundle-version').textContent = manifest.version;
+  byId('bundle-size').textContent = `${number.format(Math.ceil(app.size / 1024))} KiB`;
+  feedback(serialReady
+    ? '請使用資料線連接裝置，再選擇序列埠。'
+    : 'USB 燒錄需要支援 Web Serial 的桌面版 Chrome／Edge，以及 HTTPS 或 localhost。', 'info', usb);
+}).catch(error => {
+  byId('bundle-version').textContent = '無法讀取版本';
+  feedback(error.message, 'error', usb);
+}).finally(render);
+
+showSelectedMethod();
 render();
