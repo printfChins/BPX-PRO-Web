@@ -51,7 +51,7 @@ function render() {
   controls.connection.textContent = connected ? '已連線' : connecting ? '連線中' : '尚未連線';
   controls.connection.dataset.connected = connected;
   if (connected) {
-    const details = [device.name || DEVICE_NAME];
+    const details = ['BPX PRO', device.name || DEVICE_NAME];
     if (deviceInfo.charging) details.push('充電中');
     if (!deviceInfo.powerOkay) details.push('電量不足');
     else if (!deviceInfo.ready) details.push('等待裝置空閒');
@@ -69,7 +69,7 @@ function render() {
   controls.bundled.disabled = loading || locked;
   controls['choose-file'].disabled = loading || locked;
   controls['file-detail'].textContent = loading ? '正在檢查韌體檔案…' : firmware
-    ? `${firmware.name} · ${number.format(Math.ceil(firmware.image.length / 1024))} KiB · 版本 ${firmware.version}`
+    ? `BPX PRO 專用 · ${firmware.version} · ${number.format(Math.ceil(firmware.image.length / 1024))} KiB · ${firmware.name}`
     : '尚未選擇韌體';
   controls.update.disabled = !connected || !firmware || loading || locked ||
     firmware.image.length > deviceInfo.capacity;
@@ -287,7 +287,7 @@ usb.update.addEventListener('click', async () => {
 loadUsbManifest().then(manifest => {
   usbManifest = manifest;
   const app = manifest.parts.find(part => part.file === APP_IMAGE);
-  byId('bundle-version').textContent = manifest.version;
+  byId('bundle-version').textContent = `BPX PRO ${manifest.version}`;
   byId('bundle-size').textContent = `${number.format(Math.ceil(app.size / 1024))} KiB`;
   feedback(serialReady
     ? '請使用資料線連接裝置，再選擇序列埠。'

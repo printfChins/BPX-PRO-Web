@@ -1,5 +1,5 @@
 import { md5 } from './md5.mjs';
-import { inspectFirmware, SLOT_SIZE } from './ota.mjs';
+import { BPX_PRO_TARGET, inspectFirmware, SLOT_SIZE } from './ota.mjs';
 
 export const APP_IMAGE = 'BRD_BPX_PRO_IDF.bin';
 export const USB_FLASH_SETTINGS = { flashMode: 'dio', flashFreq: '80m', flashSize: '4MB' };
@@ -15,7 +15,8 @@ const loadEsptool = () => import('./vendor/esptool-js-0.7.1.mjs');
 const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 
 function validateManifest(manifest) {
-  if (manifest?.chip !== 'ESP32-C3' || typeof manifest.version !== 'string' || !manifest.version ||
+  if (manifest?.target !== BPX_PRO_TARGET) throw new Error('USB 韌體清單缺少相容的 BPX PRO 型號。');
+  if (manifest.chip !== 'ESP32-C3' || typeof manifest.version !== 'string' || !manifest.version ||
       !Array.isArray(manifest.parts) || manifest.parts.length !== USB_FLASH_LAYOUT.length) {
     throw new Error('USB 韌體清單與本裝置的分區配置不符。');
   }
@@ -45,8 +46,11 @@ export async function loadUsbImages(manifest, fetchFile = fetch) {
     if (data.length !== part.size || hash !== part.sha256) {
       throw new Error(`USB 韌體檔案校驗失敗 ${part.file}。`);
     }
-    if (part.file === APP_IMAGE && inspectFirmware(data).version !== manifest.version) {
-      throw new Error('USB 韌體版本與清單不符。');
+    if (part.file === APP_IMAGE) {
+      const { version, target } = inspectFirmware(data);
+      if (version !== manifest.version || target !== manifest.target) {
+        throw new Error('USB 韌體型號或版本與清單不符。');
+      }
     }
     return { address: part.address, data };
   }));

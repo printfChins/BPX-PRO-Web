@@ -19,13 +19,13 @@
           <p class="platform">ESP32-C3</p>
         </div>
       </div>
-      <a class="download" href="./firmware/BRD_BPX_PRO_IDF.bin" download>下載韌體 <span>.bin</span></a>
+      <a class="download" href="./firmware/BRD_BPX_PRO_IDF.bin" download>下載 PRO 韌體 <span>.bin</span></a>
     </header>
 
     <section class="hero" aria-labelledby="page-title">
       <div>
         <h1 id="page-title">韌體更新</h1>
-        <p>選擇藍牙 OTA 或 USB，將新版韌體寫入 BRD BPX PRO。</p>
+        <p>本頁韌體僅適用 BRD BPX PRO。藍牙 OTA 會核對板子型號與韌體標記。</p>
       </div>
       <dl class="release">
         <dt>內附韌體</dt>
@@ -114,14 +114,14 @@
           <li>在主畫面長按約 1 秒後放開，進入 <kbd>FUNCTIONS</kbd>。</li>
           <li>選擇 <kbd>BLE CONNECT</kbd>，再連線到 <strong>BEYBLADE_TOOL01</strong>。</li>
         </ol>
-        <p>更新期間請保持裝置在附近。重新啟動後若螢幕熄滅，請長按電源鍵開機。</p>
+        <p>尚未支援型號識別的 BPX PRO 需先用 USB 更新一次。重新啟動後若螢幕熄滅，請長按電源鍵開機。</p>
       </aside>
 
       <aside class="help" id="usb-help" aria-labelledby="usb-help-title" hidden>
         <h2 id="usb-help-title">USB 準備</h2>
         <ol>
-          <li>用 USB 資料線連接板子，關閉序列監控程式。</li>
-          <li>點選燒錄按鈕，從瀏覽器清單選擇這台 BRD 的序列埠。</li>
+          <li>核對板子為 BRD BPX PRO，接上 USB 資料線並關閉序列監控程式。</li>
+          <li>點選燒錄按鈕，從瀏覽器清單選擇這台 BPX PRO 的序列埠。</li>
           <li>等待寫入與校驗完成，再拔除資料線。</li>
         </ol>
         <p>若無法開始燒錄，可先讓板子進入 <kbd>BOOT</kbd> 下載模式再重試。從舊版 1,280 KiB OTA 分區移植時，請先備份資料。</p>

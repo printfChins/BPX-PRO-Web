@@ -1,6 +1,7 @@
 {
+  "target": "BRD_BPX_PRO_C3_V1",
   "chip": "ESP32-C3",
-  "version": "V1.0.0",
+  "version": "V1.0.1",
   "parts": [
     {
       "file": "bootloader.bin",
@@ -23,8 +24,8 @@
     {
       "file": "BRD_BPX_PRO_IDF.bin",
       "address": 65536,
-      "size": 735136,
-      "sha256": "5d2cf655ee568ad1bd0fb05c1200720364f4b6f77c3b89e963b4d229877e3bed"
+      "size": 735312,
+      "sha256": "3284fb0d93abc27cbb7e51c1b61580c37e9ff7b093d37c4909b6ed72c5eadfd9"
     }
   ]
 }

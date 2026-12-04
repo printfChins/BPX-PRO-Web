@@ -3,11 +3,14 @@ import { md5 } from './md5.mjs';
 export const OTA_SERVICE = 'c7570010-9040-4c7b-87b1-086ef858ace7';
 export const DEVICE_NAME = 'BEYBLADE_TOOL01';
 export const SLOT_SIZE = 0x1f0000;
+export const BPX_PRO_TARGET = 'BRD_BPX_PRO_C3_V1';
 const CONTROL = 'c7570011-9040-4c7b-87b1-086ef858ace7';
 const DATA = 'c7570012-9040-4c7b-87b1-086ef858ace7';
 const STATUS = 'c7570013-9040-4c7b-87b1-086ef858ace7';
-const IMAGE_TAG = 'BRD_BPX_OTA_IMAGE_V1_C3';
+const TARGET = 'c7570014-9040-4c7b-87b1-086ef858ace7';
 const PROJECT = 'BRD_BPX_PRO_IDF';
+const IMAGE_TAG_OFFSET = 288;
+const IMAGE_TAG_END = IMAGE_TAG_OFFSET + BPX_PRO_TARGET.length;
 const MAX_PAYLOAD = 240;
 const DEFAULT_PAYLOAD = 14;
 const WINDOW_PACKETS = 12;
@@ -19,7 +22,7 @@ const resultMessages = [
   '', '裝置拒絕了封包長度。', '裝置忙碌，請停止量測並等候設定或紀錄儲存完成。',
   '電量不足，請先充電至 20% 以上。', '韌體大小超出裝置的可用更新空間。',
   '更新工作已中斷，請重新開始。', '裝置回報的傳輸位移不一致，請重新開始。',
-  '裝置拒絕了韌體映像。', 'Flash 寫入失敗。', '裝置驗證失敗，請確認韌體檔案。',
+  '裝置拒絕了韌體映像，請確認檔案適用於 BPX PRO。', 'Flash 寫入失敗。', '裝置驗證失敗，請確認韌體檔案。',
   '裝置等待韌體資料逾時，請重新開始。', '裝置不支援這個更新命令。',
 ];
 
@@ -32,20 +35,35 @@ class DeviceError extends Error {
 }
 
 export function inspectFirmware(bytes) {
-  if (bytes.length < 112 || bytes.length > SLOT_SIZE) {
+  if (bytes.length <= IMAGE_TAG_END || bytes.length > SLOT_SIZE) {
     throw new Error('韌體檔案大小必須在 OTA 分區容量內，且包含應用程式標頭。');
   }
   const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes[0] !== 0xe9 || header.getUint16(12, true) !== 5 ||
+      header.getUint32(28, true) < IMAGE_TAG_END + 1 - 32 ||
       header.getUint32(32, true) !== 0xabcd5432) {
     throw new Error('請選擇 ESP32-C3 的應用程式映像 .bin。');
   }
   const decoder = new TextDecoder();
   const field = offset => decoder.decode(bytes.subarray(offset, offset + 32)).split('\0')[0];
-  if (field(80) !== PROJECT || !decoder.decode(bytes).includes(IMAGE_TAG)) {
-    throw new Error('請選擇 BRD BPX PRO 的 ESP-IDF OTA 韌體。');
+  const target = decoder.decode(bytes.subarray(IMAGE_TAG_OFFSET, IMAGE_TAG_END));
+  if (field(80) !== PROJECT || target !== BPX_PRO_TARGET || bytes[IMAGE_TAG_END] !== 0) {
+    throw new Error('此檔案缺少相容的 BPX PRO 專用標記。請使用本頁提供的新版韌體。');
   }
-  return { version: field(48) };
+  return { version: field(48), target };
+}
+
+async function readDeviceTarget(service) {
+  let characteristic;
+  try {
+    characteristic = await service.getCharacteristic(TARGET);
+  } catch (error) {
+    if (error.name !== 'NotFoundError') throw error;
+    throw new Error('裝置未提供 BPX PRO 型號識別。已確認是 BPX PRO 的舊裝置請先使用 USB 更新。', { cause: error });
+  }
+  const target = new TextDecoder().decode(await characteristic.readValue());
+  if (target !== BPX_PRO_TARGET) throw new Error('裝置型號與 BPX PRO 專用韌體不相容。');
+  return target;
 }
 
 function decodeStatus(value) {
@@ -88,24 +106,27 @@ export class OtaClient {
   #control;
   #data;
   #status;
+  #target;
   #id = crypto.getRandomValues(new Uint8Array(1))[0];
 
-  constructor(device, control, data, status) {
+  constructor(device, control, data, status, target) {
     this.#device = device;
     this.#control = control;
     this.#data = data;
     this.#status = status;
+    this.#target = target;
   }
 
   static async connect(device) {
     const gatt = await device.gatt.connect();
     try {
       const service = await gatt.getPrimaryService(OTA_SERVICE);
+      const target = await readDeviceTarget(service);
       const control = await service.getCharacteristic(CONTROL);
       const data = await service.getCharacteristic(DATA);
       const status = await service.getCharacteristic(STATUS);
       await status.startNotifications();
-      return new OtaClient(device, control, data, status);
+      return new OtaClient(device, control, data, status, target);
     } catch (error) {
       gatt.disconnect();
       throw error;
@@ -236,7 +257,8 @@ export class OtaClient {
   }
 
   async update(image, { signal, onInfo = () => {}, onProgress = () => {}, onStage = () => {} } = {}) {
-    inspectFirmware(image);
+    const { target } = inspectFirmware(image);
+    if (target !== this.#target) throw new Error('韌體與已連線裝置的型號不符。');
     signal?.throwIfAborted();
     const info = await this.info();
     onInfo(info);
