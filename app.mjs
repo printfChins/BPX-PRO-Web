@@ -1,5 +1,6 @@
 import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs';
 import { connectUsbDevice, loadUsbImages, loadUsbManifest, requestUsbPort, usbSupported } from './usb.mjs';
+import { connectUsbConfiguration } from './usb-settings.mjs';
 import { firmwareUpdateState, loadReleaseApplication } from './release.mjs';
 import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs';
 import { PALETTE_COLORS, PALETTE_SCHEMA } from './palette.mjs';
@@ -7,13 +8,13 @@ import { createPaletteEditor } from './palette-editor.mjs';
 import { TFT_PREVIEW_FRAMES } from './tft-preview-frames.mjs';
 
 const ui = Object.fromEntries([
-  'connect-ble', 'connect-usb', 'disconnect', 'connection-status', 'device-name', 'device-transport',
+  'connect-ble', 'connect-usb', 'connection-status', 'device-name', 'device-transport',
   'device-version', 'latest-version', 'firmware-message', 'update-firmware', 'cancel-update',
   'update-progress', 'progress-text', 'progress-region', 'notice', 'tft-preview', 'palette-fields',
   'palette-form', 'palette-save', 'palette-defaults', 'palette-status', 'settings-form',
   'settings-status', 'settings-save', 'settings-fields',
-  'device-picker', 'device-workspace', 'hub-views', 'back-to-connect', 'palette-filter', 'palette-empty',
-  'preview-scene',
+  'device-picker', 'device-workspace', 'hub-views', 'back-to-connect',
+  'preview-scene', 'palette-download', 'palette-upload', 'palette-import',
 ].map(id => [id, document.getElementById(id)]));
 const bluetoothReady = isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const usbReady = isSecureContext && usbSupported();
@@ -42,13 +43,11 @@ function makeSettingField(parameter) {
   const control = document.createElement('span');
   control.className = 'setting-control';
   const input = document.createElement('input');
-  input.type = parameter.toggle ? 'checkbox' : 'number';
-  if (!parameter.toggle) {
-    input.min = parameter.min;
-    input.max = parameter.max;
-    input.step = parameter.step;
-    input.required = true;
-  }
+  input.type = 'number';
+  input.min = parameter.min;
+  input.max = parameter.max;
+  input.step = parameter.step;
+  input.required = true;
   input.addEventListener('input', render);
   control.append(input);
   if (parameter.unit) {
@@ -87,7 +86,7 @@ function parameterChanges(current) {
   const changes = [];
   for (const [id, stored] of current.parameters) {
     const input = settingsInputs.get(id);
-    const value = input.type === 'checkbox' ? Number(input.checked) : input.valueAsNumber;
+    const value = input.valueAsNumber;
     if (Number.isFinite(value) && value !== stored) changes.push([id, value]);
   }
   return changes;
@@ -114,10 +113,8 @@ function render() {
   ui['connect-usb'].disabled = !usbReady || connected || Boolean(busy);
   ui['connect-ble'].dataset.working = String(connecting && current?.kind === 'ble');
   ui['connect-usb'].dataset.working = String(connecting && current?.kind === 'usb');
-  ui.disconnect.hidden = !connected;
-  ui.disconnect.disabled = !canDisconnect();
-  ui['back-to-connect'].hidden = !inWorkspace || connected;
-  ui['back-to-connect'].disabled = Boolean(busy);
+  ui['back-to-connect'].hidden = !inWorkspace;
+  ui['back-to-connect'].disabled = !canDisconnect();
   ui['update-firmware'].hidden = !availableUpdate(current);
   ui['update-firmware'].disabled = Boolean(busy);
   ui['progress-region'].hidden = !progressStage;
@@ -127,8 +124,10 @@ function render() {
 
   const configurable = connected && current.configuration && !current.finished;
   ui['palette-save'].disabled = !configurable || !current.paletteAvailable || Boolean(busy) ||
-    !palette.valid() || palette.changes().length === 0;
+    !palette.valid() || (palette.changes().length === 0 && palette.sceneChanges().length === 0);
   ui['palette-defaults'].disabled = Boolean(busy);
+  ui['palette-download'].disabled = Boolean(busy) || !palette.valid();
+  ui['palette-upload'].disabled = Boolean(busy);
   palette.setBusy(Boolean(busy));
 
   for (const [id, input] of settingsInputs) {
@@ -141,16 +140,15 @@ function setParameters(current, values) {
   current.parameters = values;
   for (const [id, input] of settingsInputs) {
     const value = values?.get(id);
-    if (input.type === 'checkbox') input.checked = value === 1;
-    else input.value = value ?? '';
+    input.value = value ?? '';
   }
 }
 
 function showDisconnectedSettings() {
   setParameters({}, null);
   palette.load();
-  message('settings-status', '透過藍牙連線 BPX PRO 後可讀取與修改設定。');
-  message('palette-status', '可先預覽配色。透過藍牙連線支援的裝置後可儲存。');
+  message('settings-status', '透過 USB 有線或藍牙連線 BPX PRO 後可讀取與修改設定。');
+  message('palette-status', '連線支援的裝置後可儲存配色。');
 }
 
 async function closeConnection(current, keepSummary = false) {
@@ -175,7 +173,9 @@ function watchConnection(current, source, eventType) {
       return;
     }
     current.unlisten?.();
+    const usb = current.usb;
     current.usb = null;
+    void usb?.disconnect().catch(() => {});
     showDisconnectedSettings();
     if (current.finished) {
       message('notice', '更新完成。可重新連線確認裝置版本。', 'success');
@@ -189,6 +189,7 @@ function watchConnection(current, source, eventType) {
   };
   source.addEventListener(eventType, disconnected);
   current.unlisten = () => source.removeEventListener(eventType, disconnected);
+  return disconnected;
 }
 
 async function checkRelease(current) {
@@ -231,7 +232,7 @@ async function readConfiguration(current) {
   message('palette-status', '正在讀取裝置配色…');
   message('settings-status', '正在讀取裝置設定…');
   try {
-    current.configuration = await SettingsClient.connect(current.device);
+    current.configuration ??= await SettingsClient.connect(current.device);
   } catch (error) {
     if (connection !== current || current.detached) return;
     const description = error.name === 'NotFoundError' ? '這版韌體尚未提供藍牙設定。' : error.message;
@@ -249,16 +250,24 @@ async function readConfiguration(current) {
     if (connection === current && !current.detached) message('settings-status', error.message, 'error');
   }
   try {
-    const colors = await current.configuration.readPalette(PALETTE_COLORS.length, PALETTE_SCHEMA);
+    const colors = await syncPalette(current);
     if (connection !== current || current.detached) return;
-    current.paletteAvailable = Boolean(colors);
-    if (colors) palette.load(colors);
     message('palette-status', colors ? '配色已同步。可修改個別顏色後儲存。' :
       '這版韌體尚未支援自訂配色。可先到「韌體」檢查更新。');
   } catch (error) {
     if (connection === current && !current.detached) message('palette-status', error.message, 'error');
   }
   render();
+}
+
+async function syncPalette(current) {
+  const colors = await current.configuration.readPalette(PALETTE_COLORS.length, PALETTE_SCHEMA);
+  const overrides = colors ? await current.configuration.readPaletteOverrides(TFT_PREVIEW_FRAMES.length) : null;
+  if (connection === current && !current.detached) {
+    current.paletteAvailable = Boolean(colors);
+    if (colors) palette.load(colors, overrides);
+  }
+  return colors;
 }
 
 function showProgress(stage, written = 0, total = 0) {
@@ -302,12 +311,21 @@ async function connect(kind) {
       current.installed = current.ota.firmwareVersion;
     } else {
       const port = await requestUsbPort();
-      watchConnection(current, port, 'disconnect');
-      current.usb = await connectUsbDevice(port, {
-        onStage(stage) {
-          if (connection === current && stage === 'checking') message('notice', '正在讀取裝置型號與已安裝版本…');
-        },
-      });
+      current.port = port;
+      const disconnected = watchConnection(current, port, 'disconnect');
+      message('notice', '正在確認 USB 裝置與韌體版本…');
+      current.usb = await connectUsbConfiguration(port, { onDisconnect: disconnected });
+      if (current.usb) current.configuration = current.usb.configuration;
+      else if (!current.detached) {
+        current.usb = await connectUsbDevice(port, {
+          onStage(stage) {
+            if (connection === current && stage === 'checking') message('notice', '正在讀取裝置型號與已安裝版本…');
+          },
+        });
+        message('settings-status', '更新韌體並重新連線後，即可透過 USB 修改設定。');
+        message('palette-status', '更新韌體並重新連線後，即可透過 USB 儲存配色。');
+      }
+      if (!current.usb) throw new Error('USB 裝置已中斷連線。');
       current.installed = current.usb.version;
     }
     if (connection !== current || current.detached) {
@@ -319,8 +337,8 @@ async function connect(kind) {
     message('notice', '');
     render();
     ui['hub-views'].focus({ preventScroll: true });
-    await Promise.all([checkRelease(current), ...(kind === 'ble' ? [readConfiguration(current)] : [])]);
-    if (kind === 'usb' && connection === current && current.releaseState !== 'available') {
+    await Promise.all([checkRelease(current), ...(kind === 'ble' || current.configuration ? [readConfiguration(current)] : [])]);
+    if (kind === 'usb' && !current.configuration && connection === current && current.releaseState !== 'available') {
       const result = await closeConnection(current, true);
       if (result?.restarted) message('notice', '已讀取裝置版本，USB 檢查完成。');
       else message('notice', 'USB 檢查完成。若螢幕維持關閉，請重新啟動裝置。');
@@ -366,6 +384,23 @@ async function updateFirmware() {
       signal.throwIfAborted();
       if (current.detached) throw new Error('更新前 USB 裝置已中斷連線。');
       flashStarted = true;
+      if (current.usb.configuration) {
+        await current.usb.disconnect();
+        signal.throwIfAborted();
+        current.configuration = undefined;
+        current.usb = await connectUsbDevice(current.port, {
+          onStage(stage) {
+            if (stage === 'checking') message('notice', '正在確認 USB 裝置與開機槽版本…');
+          },
+        });
+        signal.throwIfAborted();
+        const { version, alternateVersion } = current.usb;
+        if (firmwareUpdateState(version, current.release.version) !== 'available' ||
+            (alternateVersion !== undefined && firmwareUpdateState(alternateVersion, current.release.version) !== 'available')) {
+          throw new Error('開機槽已有相同或較新的韌體，或無法確認版本。');
+        }
+      }
+      signal.throwIfAborted();
       result = await current.usb.flash(images, {
         onStage: showProgress,
         onProgress: (written, total) => showProgress('writing', written, total),
@@ -403,21 +438,21 @@ async function saveConfiguration(kind) {
   if (busy || !isConnected(current) || !current.configuration || current.finished) return;
   const editingPalette = kind === 'palette';
   const changes = editingPalette ? palette.changes() : parameterChanges(current);
-  if (!changes.length || (editingPalette && (!current.paletteAvailable || !palette.valid()))) return;
+  const sceneChanges = editingPalette ? palette.sceneChanges() : [];
+  if ((!changes.length && !sceneChanges.length) || (editingPalette && (!current.paletteAvailable || !palette.valid()))) return;
   const statusId = editingPalette ? 'palette-status' : 'settings-status';
   busy = { kind: 'saving' };
   message(statusId, '正在儲存到裝置…');
   render();
   let saved = false;
   try {
-    if (editingPalette) await current.configuration.savePalette(changes);
+    if (editingPalette) await current.configuration.savePalette(changes, sceneChanges);
     else await current.configuration.saveParameters(changes);
     saved = true;
     message(statusId, '已儲存到裝置。', 'success');
     if (connection !== current || current.detached) return;
     if (editingPalette) {
-      const colors = await current.configuration.readPalette(PALETTE_COLORS.length, PALETTE_SCHEMA);
-      if (connection === current && colors) palette.load(colors);
+      await syncPalette(current);
     } else {
       const values = await current.configuration.readSettings();
       if (connection === current) setParameters(current, values);
@@ -439,17 +474,8 @@ for (const { id, label } of TFT_PREVIEW_FRAMES) ui['preview-scene'].add(new Opti
 ui['preview-scene'].addEventListener('change', () => palette.setMode(ui['preview-scene'].value));
 ui['connect-ble'].addEventListener('click', () => connect('ble'));
 ui['connect-usb'].addEventListener('click', () => connect('usb'));
-ui['back-to-connect'].addEventListener('click', () => {
-  if (busy || isConnected(connection)) return;
-  connection = undefined;
-  progressStage = undefined;
-  message('notice', '');
-  showDisconnectedSettings();
-  render();
-  (usbReady ? ui['connect-usb'] : ui['connect-ble']).focus();
-});
-ui.disconnect.addEventListener('click', async () => {
-  if (!isConnected(connection) || !canDisconnect()) return;
+ui['back-to-connect'].addEventListener('click', async () => {
+  if (!connection || !canDisconnect()) return;
   busy = { kind: 'disconnecting' };
   const current = connection;
   render();
@@ -464,6 +490,7 @@ ui.disconnect.addEventListener('click', async () => {
     showDisconnectedSettings();
     message('firmware-message', '連線裝置後即可檢查是否有更新。');
     render();
+    (usbReady ? ui['connect-usb'] : ui['connect-ble']).focus();
   }
 });
 ui['update-firmware'].addEventListener('click', updateFirmware);
@@ -473,8 +500,33 @@ ui['palette-defaults'].addEventListener('click', () => {
   message('palette-status', '預設色票已載入預覽，可儲存到裝置。');
   render();
 });
-ui['palette-filter'].addEventListener('input', () => {
-  ui['palette-empty'].hidden = palette.filter(ui['palette-filter'].value);
+ui['palette-download'].addEventListener('click', () => {
+  if (busy || !palette.valid()) return;
+  const url = URL.createObjectURL(new Blob([palette.exportFile()], { type: 'application/json' }));
+  const download = document.createElement('a');
+  download.href = url;
+  download.download = 'bpx-pro-tft-palette.json';
+  document.body.append(download);
+  download.click();
+  download.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  message('palette-status', '已下載目前預覽的配色。', 'success');
+});
+ui['palette-upload'].addEventListener('click', () => ui['palette-import'].click());
+ui['palette-import'].addEventListener('change', async () => {
+  const file = ui['palette-import'].files?.[0];
+  ui['palette-import'].value = '';
+  if (!file || busy) return;
+  const current = connection;
+  try {
+    if (file.size > 256 * 1024) throw new Error('配色檔超出支援的大小。');
+    const text = await file.text();
+    if (busy || connection !== current || current?.detached) return;
+    palette.importFile(text);
+    message('palette-status', '已匯入配色到預覽。確認後可儲存到裝置。', 'success');
+  } catch (error) {
+    if (connection === current) message('palette-status', error.message, 'error');
+  }
 });
 ui['palette-form'].addEventListener('submit', event => { event.preventDefault(); saveConfiguration('palette'); });
 ui['settings-form'].addEventListener('submit', event => { event.preventDefault(); saveConfiguration('settings'); });

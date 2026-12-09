@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta name="theme-color" content="#0e1014">
   <meta name="description" content="連線 BPX PRO，檢查韌體更新、預覽 TFT 配色並調整裝置參數。">
-  <title>BPX PRO 裝置中心</title>
+  <title>BPX 裝置中心</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.mjs"></script>
@@ -13,8 +13,7 @@
 <body>
   <main class="shell">
     <header class="masthead">
-      <span class="brand-mark" aria-hidden="true"></span>
-      <h1><span class="wordmark">BPX PRO</span> <span class="masthead-title">裝置中心</span></h1>
+      <h1>BPX 裝置中心</h1>
     </header>
 
     <p class="notice status-line" id="notice" role="status"></p>
@@ -22,12 +21,10 @@
     <section class="launcher" id="device-picker" aria-labelledby="connect-title">
       <div class="launcher-top">
         <div class="launcher-copy">
-          <h2 id="connect-title">連線 BPX PRO</h2>
-          <p class="launcher-release"><strong>V1.0.5</strong> 加入 40–80 MHz 動態調頻，測速期間維持 80 MHz。</p>
+          <h2 id="connect-title">BPX PRO</h2>
           <nav class="product-links" aria-label="產品說明書與社群">
             <div class="product-link-group">
-              <a class="manual-link" href="./manual/" target="_blank" rel="noopener">產品說明書</a>
-              <a href="https://www.youtube.com/@CoreNix-coco" target="_blank" rel="noopener">YouTube</a>
+              <a class="manual-link" href="./manual/" target="_blank" rel="noopener">說明書</a>
             </div>
             <div class="product-link-group">
               <span class="social-handle">@corenix.tw</span>
@@ -38,6 +35,9 @@
               <span class="social-handle">@cococat_3d</span>
               <a href="https://www.instagram.com/cococat_3d/" target="_blank" rel="noopener" aria-label="cococat_3d 的 Instagram">Instagram</a>
               <a href="https://www.threads.com/@cococat_3d" target="_blank" rel="noopener" aria-label="cococat_3d 的 Threads">Threads</a>
+            </div>
+            <div class="product-link-group">
+              <a href="https://www.youtube.com/@CoreNix-coco" target="_blank" rel="noopener">YouTube</a>
             </div>
           </nav>
         </div>
@@ -64,7 +64,8 @@
               <li>在 Android Chrome 上可用 USB-C 資料線，或使用支援 OTG 的轉接器。</li>
               <li>點選「USB 有線」，在瀏覽器清單選取裝置並允許存取。</li>
             </ol>
-            <p>網站會暫時切換到下載模式以確認版本。若找不到裝置，可先讓 ESP32-C3 進入 BOOT 下載模式再試。</p>
+            <p>支援的韌體可在 BPX PRO 開機時透過 USB 讀取與儲存設定。若韌體較舊，網站可能會切換到下載模式以檢查版本或更新。</p>
+            <p>若找不到裝置，可讓 ESP32-C3 進入 BOOT 下載模式後重試韌體更新。</p>
           </div>
         </details>
         <details id="help-ble">
@@ -84,18 +85,12 @@
       <aside class="device-rail">
         <section class="connection-panel card" aria-labelledby="device-name">
           <div class="connection-meta">
-            <div class="device-identity">
-              <h2 id="device-name">BPX PRO</h2>
-              <span id="connection-status" class="connection-status" data-connected="false">尚未連線</span>
-            </div>
-            <dl class="transport">
-              <dt>連線方式</dt>
-              <dd id="device-transport">—</dd>
-            </dl>
+            <h2 id="device-name">BPX PRO</h2>
+            <span id="connection-status" class="connection-status" data-connected="false">尚未連線</span>
+            <p id="device-transport" class="transport">—</p>
           </div>
           <div class="connection-actions">
-            <button class="button secondary" id="disconnect" type="button" hidden>中斷連線</button>
-            <button class="button secondary" id="back-to-connect" type="button" hidden>返回連線</button>
+            <button class="view-button" id="back-to-connect" type="button" hidden>返回連線</button>
           </div>
         </section>
         <nav class="view-navigation" aria-label="裝置功能">
@@ -134,31 +129,50 @@
         <section class="view palette-view" id="panel-palette" aria-labelledby="palette-title" hidden>
           <figure class="preview-card card">
             <figcaption class="preview-caption">
-              <strong>即時配色預覽</strong>
+              <strong>TFT 預覽</strong>
               <span>160 × 80</span>
             </figcaption>
-            <div class="preview-frame">
-              <canvas id="tft-preview" width="160" height="80" role="img" aria-label="BPX PRO TFT 配色即時預覽">TFT 配色即時預覽</canvas>
-            </div>
             <label class="preview-modes">
               <span>預覽畫面</span>
               <select id="preview-scene"></select>
             </label>
+            <div class="preview-frame">
+              <div class="preview-image">
+                <canvas id="tft-preview" width="160" height="80" role="img" aria-label="BPX PRO TFT 配色即時預覽" aria-describedby="preview-hint">TFT 配色即時預覽</canvas>
+                <span class="preview-pixel" aria-hidden="true"></span>
+              </div>
+            </div>
+            <p class="preview-hint" id="preview-hint">點選畫面部位調色</p>
+            <div class="active-color">
+              <div>
+                <h3 class="active-color-name"></h3>
+                <p class="color-link-scope" id="color-link-scope" aria-live="polite"></p>
+              </div>
+              <div class="active-color-controls">
+                <input class="color-swatch" type="color" id="palette-color" form="palette-form" aria-label="調整所選部位的顏色" aria-describedby="color-link-scope">
+                <input class="color-value" type="text" id="palette-hex" form="palette-form" aria-label="所選部位目前色號" aria-describedby="color-link-scope" maxlength="7" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+            <div class="related-previews" aria-label="相同預設色號的其他畫面"></div>
           </figure>
 
           <form class="editor-card card" id="palette-form">
-            <h2 id="palette-title">TFT 配色</h2>
-            <label class="palette-search">
-              <span>搜尋色號</span>
-              <input type="search" id="palette-filter" placeholder="例如背景、箭頭、電量">
-            </label>
-            <div class="editor-fields" id="palette-fields"></div>
-            <p class="status-line" id="palette-empty" hidden>沒有符合的色號。</p>
+            <div class="palette-heading">
+              <h2 id="palette-title">TFT 配色</h2>
+              <span class="palette-scene-name"></span>
+            </div>
+            <div class="palette-columns"><span>部位</span><span>預設色號</span></div>
+            <div class="palette-regions" id="palette-fields"></div>
             <footer class="palette-controls">
               <p class="status-line" id="palette-status" role="status"></p>
               <div class="actions">
                 <button class="button secondary" id="palette-defaults" type="button">恢復預設配色</button>
                 <button class="button primary" id="palette-save" type="submit" disabled>儲存到裝置</button>
+              </div>
+              <div class="actions">
+                <button class="button secondary" id="palette-upload" type="button">匯入配色檔</button>
+                <button class="button secondary" id="palette-download" type="button">下載配色檔</button>
+                <input type="file" id="palette-import" accept=".json,application/json" hidden>
               </div>
             </footer>
           </form>
@@ -177,7 +191,7 @@
       </div>
     </div>
 
-    <noscript><p class="card noscript-message">請啟用 JavaScript 以使用 BPX PRO 裝置中心。</p></noscript>
+    <noscript><p class="card noscript-message">請啟用 JavaScript 以使用 BPX 裝置中心。</p></noscript>
   </main>
 </body>
 </html>

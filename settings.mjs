@@ -1,8 +1,10 @@
 const uuid = suffix => `c757000${suffix}-9040-4c7b-87b1-086ef858ace7`;
 export const SETTINGS_SERVICE = uuid('1');
+export const USB_SETTINGS = Object.freeze({ identify: 0x30, read: 0x31, release: 0x32 });
 const command = {
   read: 1, stage: 2, save: 3, discard: 5,
   readPalette: 0x10, stagePalette: 0x11, savePalette: 0x12, discardPalette: 0x13,
+  readScene: 0x15, stageScene: 0x16, clearScene: 0x17,
 };
 const status = { ok: 0, pending: 1, saved: 2, badCommand: 5 };
 const settingsErrors = {
@@ -17,8 +19,6 @@ export const PARAMETERS = [
   { id: 6, label: 'SP IR 功率', unit: '%', min: 0, max: 100, step: 1 },
   { id: 7, label: 'LOAD 感測門檻', unit: 'ADC', min: 1, max: 4095, step: 1 },
   { id: 3, label: '量測結束門檻', unit: '%', min: 1, max: 100, step: 1 },
-  { id: 4, label: '充電時停用藍牙', toggle: true },
-  { id: 8, label: '藍牙啟用', toggle: true },
 ];
 
 function accept(reply, expected) {
@@ -28,17 +28,13 @@ function accept(reply, expected) {
 }
 
 export class SettingsClient {
-  #device;
-  #service;
-  #request;
-  #response;
+  #exchangePacket;
+  #readOptional;
   #sequence = crypto.getRandomValues(new Uint8Array(1))[0];
 
-  constructor(device, service, request, response) {
-    this.#device = device;
-    this.#service = service;
-    this.#request = request;
-    this.#response = response;
+  constructor(exchangePacket, readOptional) {
+    this.#exchangePacket = exchangePacket;
+    this.#readOptional = readOptional;
   }
 
   static async connect(device) {
@@ -46,57 +42,24 @@ export class SettingsClient {
     const request = await service.getCharacteristic(uuid('2'));
     const response = await service.getCharacteristic(uuid('3'));
     await response.startNotifications();
-    return new SettingsClient(device, service, request, response);
+    return new SettingsClient((packet, saving) => exchangeBle(device, request, response, packet, saving),
+      (suffix, length) => readOptional(service, suffix, length));
   }
 
-  async #exchange(opcode, parameter = 0, value = 0) {
+  #exchange(opcode, parameter = 0, value = 0, scene = 0) {
     this.#sequence = this.#sequence % 255 + 1;
-    const sequence = this.#sequence;
-    const packet = Uint8Array.of(0xc1, 1, opcode, sequence, parameter, value & 255, value >> 8, 0);
+    const packet = Uint8Array.of(0xc1, 1, opcode, this.#sequence, parameter, value & 255, value >> 8, scene);
     const saving = opcode === command.save || opcode === command.savePalette;
-    const matches = result => result?.byteLength === 20 && result.getUint8(0) === 0xc2 &&
-      result.getUint8(1) === 1 && result.getUint8(2) === opcode && result.getUint8(3) === sequence &&
-      result.getUint8(5) === parameter && (!saving || result.getUint8(4) !== status.pending);
-
-    let resolve, timeout;
-    const result = new Promise(receive => { resolve = receive; });
-    const onValue = () => {
-      if (matches(this.#response.value)) resolve(this.#response.value);
-    };
-    const onDisconnect = () => resolve(null);
-    this.#response.addEventListener('characteristicvaluechanged', onValue);
-    this.#device.addEventListener('gattserverdisconnected', onDisconnect);
-    try {
-      await this.#request.writeValueWithResponse(packet);
-      timeout = setTimeout(onDisconnect, saving ? 5500 : 1600);
-      const notification = await result;
-      if (notification) return notification;
-      if (!this.#device.gatt.connected) throw new Error('藍牙已中斷，請重新連線確認設定。');
-      const snapshot = await this.#response.readValue();
-      if (matches(snapshot)) return snapshot;
-      throw new Error('等待設定回覆逾時。請重新連線確認目前的設定。');
-    } finally {
-      clearTimeout(timeout);
-      this.#response.removeEventListener('characteristicvaluechanged', onValue);
-      this.#device.removeEventListener('gattserverdisconnected', onDisconnect);
-    }
-  }
-
-  async #readOptional(suffix, length) {
-    try {
-      const characteristic = await this.#service.getCharacteristic(uuid(suffix));
-      const value = await characteristic.readValue();
-      if (value.byteLength !== length) throw new Error('裝置回傳的設定格式不相容。');
-      return value;
-    } catch (error) {
-      if (error.name === 'NotFoundError') return null;
-      throw error;
-    }
+    return this.#exchangePacket(packet, saving);
   }
 
   async readSettings() {
+    if (!this.#readOptional) {
+      const result = accept(await this.#exchange(USB_SETTINGS.read), status.ok);
+      return new Map([[3, result.getUint8(10)], [5, result.getUint8(6)], [6, result.getUint8(7)], [7, result.getUint16(8, true)]]);
+    }
     const result = accept(await this.#exchange(command.read), status.ok);
-    const values = new Map([[3, result.getUint8(15)], [4, result.getUint8(10)]]);
+    const values = new Map([[3, result.getUint8(15)]]);
     const pwm = await this.#readOptional('5', 4);
     if (pwm) {
       values.set(5, pwm.getUint8(0));
@@ -104,8 +67,6 @@ export class SettingsClient {
     }
     const load = await this.#readOptional('6', 4);
     if (load) values.set(7, load.getUint16(0, true));
-    const ble = await this.#readOptional('7', 2);
-    if (ble) values.set(8, ble.getUint8(0));
     return values;
   }
 
@@ -125,16 +86,41 @@ export class SettingsClient {
     return colors;
   }
 
-  async #commit(changes, discard, stage, save) {
+  async readPaletteOverrides(sceneCount) {
+    const overrides = [];
+    for (let scene = 0; scene < sceneCount; scene++) {
+      let count;
+      let lastRole = -1;
+      for (let chunk = 0; chunk === 0 || chunk * 4 < count; chunk++) {
+        const result = await this.#exchange(command.readScene, chunk, 0, scene);
+        if (scene === 0 && chunk === 0 && result.getUint8(4) === status.badCommand) return null;
+        accept(result, status.ok);
+        count ??= result.getUint8(7);
+        if (result.getUint8(6) !== scene || result.getUint8(7) !== count || count > 127) {
+          throw new Error('裝置回傳的畫面色票格式不相容。');
+        }
+        for (let slot = 0; slot < Math.min(4, count - chunk * 4); slot++) {
+          const offset = 8 + slot * 3;
+          const role = result.getUint8(offset);
+          if (role <= lastRole || role >= 127) throw new Error('裝置回傳無效的畫面色票。');
+          overrides.push({ scene, role, value: result.getUint16(offset + 1, true) });
+          lastRole = role;
+        }
+      }
+    }
+    return overrides;
+  }
+
+  async #commit(changes, discard, save) {
     if (changes.length === 0) return;
     accept(await this.#exchange(discard), status.ok);
     try {
-      for (const [parameter, value] of changes) {
-        accept(await this.#exchange(stage, parameter, value), status.ok);
+      for (const request of changes) {
+        accept(await this.#exchange(...request), status.ok);
       }
       accept(await this.#exchange(save), status.saved);
     } catch (error) {
-      if (this.#device.gatt.connected) await this.#exchange(discard).catch(() => {});
+      await this.#exchange(discard).catch(() => {});
       throw error;
     }
   }
@@ -142,19 +128,69 @@ export class SettingsClient {
   async saveParameters(changes) {
     for (const [id, value] of changes) {
       const parameter = PARAMETERS.find(item => item.id === id);
-      const valid = parameter?.toggle ? value === 0 || value === 1 :
-        parameter && value >= parameter.min && value <= parameter.max && (value - parameter.min) % parameter.step === 0;
+      const valid = parameter && value >= parameter.min && value <= parameter.max && (value - parameter.min) % parameter.step === 0;
       if (!Number.isInteger(value) || !valid) throw new Error('數值超出裝置支援的範圍。');
     }
-    await this.#commit(changes, command.discard, command.stage, command.save);
+    await this.#commit(changes.map(([id, value]) => [command.stage, id, value]), command.discard, command.save);
   }
 
-  async savePalette(changes) {
+  async savePalette(changes, sceneChanges = []) {
     for (const [id, value] of changes) {
       if (!Number.isInteger(id) || id < 0 || id >= 255 || !Number.isInteger(value) || value < 0 || value > 0xffff) {
         throw new Error('色號超出 RGB565 的範圍。');
       }
     }
-    await this.#commit(changes, command.discardPalette, command.stagePalette, command.savePalette);
+    const requests = changes.map(([id, value]) => [command.stagePalette, id, value]);
+    for (const { scene, role, value } of sceneChanges) {
+      if (!Number.isInteger(scene) || scene < 0 || scene >= 12 || !Number.isInteger(role) || role < 0 || role >= 127 ||
+          (value !== null && (!Number.isInteger(value) || value < 0 || value > 0xffff))) {
+        throw new Error('畫面色票超出支援的範圍。');
+      }
+      requests.push([value === null ? command.clearScene : command.stageScene, role, value ?? 0, scene]);
+    }
+    await this.#commit(requests, command.discardPalette, command.savePalette);
+  }
+}
+
+export function isSettingsReply(result, packet, saving) {
+  return result?.byteLength === 20 && result.getUint8(0) === 0xc2 && result.getUint8(1) === 1 &&
+    result.getUint8(2) === packet[2] && result.getUint8(3) === packet[3] && result.getUint8(5) === packet[4] &&
+    (!saving || result.getUint8(4) !== status.pending);
+}
+
+async function exchangeBle(device, request, response, packet, saving) {
+  if (!device.gatt.connected) throw new Error('藍牙已中斷，請重新連線確認設定。');
+  const matches = value => isSettingsReply(value, packet, saving);
+  let resolve, timeout;
+  const result = new Promise(receive => { resolve = receive; });
+  const onValue = () => { if (matches(response.value)) resolve(response.value); };
+  const onDisconnect = () => resolve(null);
+  response.addEventListener('characteristicvaluechanged', onValue);
+  device.addEventListener('gattserverdisconnected', onDisconnect);
+  try {
+    await request.writeValueWithResponse(packet);
+    timeout = setTimeout(onDisconnect, saving ? 5500 : 1600);
+    const notification = await result;
+    if (notification) return notification;
+    if (!device.gatt.connected) throw new Error('藍牙已中斷，請重新連線確認設定。');
+    const snapshot = await response.readValue();
+    if (matches(snapshot)) return snapshot;
+    throw new Error('等待設定回覆逾時。請重新連線確認目前的設定。');
+  } finally {
+    clearTimeout(timeout);
+    response.removeEventListener('characteristicvaluechanged', onValue);
+    device.removeEventListener('gattserverdisconnected', onDisconnect);
+  }
+}
+
+async function readOptional(service, suffix, length) {
+  try {
+    const characteristic = await service.getCharacteristic(uuid(suffix));
+    const value = await characteristic.readValue();
+    if (value.byteLength !== length) throw new Error('裝置回傳的設定格式不相容。');
+    return value;
+  } catch (error) {
+    if (error.name === 'NotFoundError') return null;
+    throw error;
   }
 }
