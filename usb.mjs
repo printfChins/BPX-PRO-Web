@@ -1,5 +1,8 @@
 import { md5 } from './md5.mjs';
 import { BPX_PRO_TARGET, inspectFirmware, SLOT_SIZE } from './ota.mjs';
+import { ESPRESSIF_VID, USB_SERIAL_JTAG_PID } from './usb-serial.mjs';
+
+export { requestUsbPort, usbSupported } from './usb-serial.mjs';
 
 export const APP_IMAGE = 'BRD_BPX_PRO_IDF.bin';
 export const USB_FLASH_SETTINGS = { flashMode: 'dio', flashFreq: '80m', flashSize: '4MB' };
@@ -11,8 +14,44 @@ export const USB_FLASH_LAYOUT = [
 ];
 
 const firmwareDirectory = new URL('./firmware/', import.meta.url);
-const loadEsptool = () => import('./vendor/esptool-js-0.7.1.mjs');
+const ROM_BAUD_RATE = 115200;
+const FLASH_SECTOR_SIZE = 0x1000;
+const PARTITION_TABLE_SIZE = 0xc00;
+const PARTITION_ENTRY_SIZE = 32;
+const OTA_RECORD_SIZE = 32;
+const APP_PREFIX_SIZE = 320;
+const APP_DESCRIPTOR_OFFSET = 32;
+const APP_DESCRIPTOR_SIZE = 256;
+const METADATA_READ_TIMEOUT = 3000;
+const CLEANUP_TIMEOUT = 1800;
 const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+const view = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+const isErased = bytes => bytes.every(byte => byte === 0xff);
+
+async function loadEsptool() {
+  const { ESPLoader, Transport } = await import('./vendor/esptool-js-0.7.1.mjs');
+  // Version 0.7.1 leaves its writer locked when a transfer fails.
+  class UsbTransport extends Transport {
+    async write(data) {
+      const writer = this.device.writable?.getWriter();
+      if (!writer) throw new Error('USB 連線已中斷，請重新連線。');
+      try {
+        await writer.write(this.slipWriter(data));
+      } finally {
+        writer.releaseLock();
+      }
+    }
+
+    async waitForUnlock(timeout) {
+      const deadline = Date.now() + CLEANUP_TIMEOUT;
+      while (this.device.readable?.locked || this.device.writable?.locked) {
+        if (Date.now() >= deadline) throw new Error('無法釋放 USB 連線。');
+        await new Promise(resolve => setTimeout(resolve, timeout));
+      }
+    }
+  }
+  return { ESPLoader, Transport: UsbTransport };
+}
 
 function validateManifest(manifest) {
   if (manifest?.target !== BPX_PRO_TARGET) throw new Error('USB 韌體清單缺少相容的 BPX PRO 型號。');
@@ -31,77 +70,283 @@ function validateManifest(manifest) {
   return manifest;
 }
 
-export async function loadUsbManifest(fetchFile = fetch) {
-  const response = await fetchFile(new URL('usb-manifest.json', firmwareDirectory), { cache: 'no-cache' });
-  if (!response.ok) throw new Error('無法下載 USB 韌體清單。');
+export async function loadUsbManifest(fetchFile = fetch, signal) {
+  const response = await fetchFile(new URL('usb-manifest.json', firmwareDirectory), { cache: 'no-cache', signal });
+  if (!response.ok) throw new Error('無法載入發布的韌體清單。');
   return validateManifest(await response.json());
 }
 
-export async function loadUsbImages(manifest, fetchFile = fetch) {
-  const images = await Promise.all(validateManifest(manifest).parts.map(async part => {
-    const response = await fetchFile(new URL(part.file, firmwareDirectory), { cache: 'no-cache' });
-    if (!response.ok) throw new Error(`無法下載 USB 韌體檔案 ${part.file}。`);
-    const data = new Uint8Array(await response.arrayBuffer());
-    const hash = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', data)));
-    if (data.length !== part.size || hash !== part.sha256) {
-      throw new Error(`USB 韌體檔案校驗失敗 ${part.file}。`);
+async function loadImage(manifest, part, fetchFile, signal) {
+  const response = await fetchFile(new URL(part.file, firmwareDirectory), { cache: 'no-cache', signal });
+  if (!response.ok) throw new Error(`無法下載韌體檔案 ${part.file}。`);
+  const data = new Uint8Array(await response.arrayBuffer());
+  const hash = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', data)));
+  signal?.throwIfAborted();
+  if (data.length !== part.size || hash !== part.sha256) {
+    throw new Error(`韌體檔案校驗失敗 ${part.file}。`);
+  }
+  if (part.file === APP_IMAGE) {
+    const { version, target } = inspectFirmware(data);
+    if (version !== manifest.version || target !== manifest.target) {
+      throw new Error('韌體型號或版本與清單不符。');
     }
-    if (part.file === APP_IMAGE) {
-      const { version, target } = inspectFirmware(data);
-      if (version !== manifest.version || target !== manifest.target) {
-        throw new Error('USB 韌體型號或版本與清單不符。');
-      }
+  }
+  return { address: part.address, data };
+}
+
+export async function loadUsbImages(manifest, fetchFile = fetch, signal) {
+  const { parts } = validateManifest(manifest);
+  return Promise.all(parts.map(part => loadImage(manifest, part, fetchFile, signal)));
+}
+
+export async function loadUsbApplication(manifest, fetchFile = fetch, signal) {
+  const application = validateManifest(manifest).parts.at(-1);
+  const { data } = await loadImage(manifest, application, fetchFile, signal);
+  return data;
+}
+
+async function createLoader(port, loadTools) {
+  const { Transport, ESPLoader } = await loadTools();
+  const transport = new Transport(port);
+  const info = port.getInfo?.();
+  const nativeUsb = info?.usbVendorId === ESPRESSIF_VID && info.usbProductId === USB_SERIAL_JTAG_PID;
+  const loader = new ESPLoader({ transport, romBaudrate: ROM_BAUD_RATE,
+    baudrate: nativeUsb ? ROM_BAUD_RATE : 460800,
+  });
+  return { transport, loader };
+}
+
+async function enterDownloadMode(loader, onStage) {
+  onStage('connecting');
+  await loader.main();
+  if (loader.chip.CHIP_NAME !== 'ESP32-C3') throw new Error('請選擇 BRD BPX PRO 的 ESP32-C3 序列埠。');
+  if (await loader.detectFlashSize() !== USB_FLASH_SETTINGS.flashSize) {
+    throw new Error('無法確認裝置使用本韌體所需的 4 MB Flash。');
+  }
+}
+
+async function cleanup(operation) {
+  let timeout;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(operation).then(() => true),
+      new Promise(resolve => { timeout = setTimeout(() => resolve(false), CLEANUP_TIMEOUT); }),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function restartUsbDevice(loader, transport) {
+  // The bundled hard reset deasserts RTS. Assert it first to actually pulse reset.
+  if (!await cleanup(() => transport.setDTR?.(false))) return false;
+  if (!await cleanup(() => transport.setRTS?.(true))) return false;
+  return cleanup(() => loader.after('hard_reset'));
+}
+
+async function readFlashMetadata(loader, transport, address, size) {
+  const bytes = await loader.readFlash(address, size);
+  if (bytes.length !== size) throw new Error('USB 韌體資訊讀取不完整。');
+  // The stub sends a separate MD5 packet which readFlash in 0.7.1 leaves pending.
+  const digest = await transport.read(METADATA_READ_TIMEOUT);
+  if (hex(digest) !== hex(md5(bytes))) throw new Error('USB 韌體資訊校驗失敗。');
+  return bytes;
+}
+
+function inspectPartitions(bytes) {
+  const invalid = () => new Error('無法辨識 BPX PRO 的 Flash 分區表。');
+  const table = view(bytes);
+  const entries = [];
+  for (let offset = 0; offset < bytes.length; offset += PARTITION_ENTRY_SIZE) {
+    const magic = table.getUint16(offset, true);
+    if (magic === 0xffff && isErased(bytes.subarray(offset))) break;
+    if (magic === 0xebeb && isErased(bytes.subarray(offset + 2, offset + 16)) &&
+        isErased(bytes.subarray(offset + PARTITION_ENTRY_SIZE)) &&
+        hex(bytes.subarray(offset + 16, offset + 32)) === hex(md5(bytes.subarray(0, offset)))) {
+      break;
     }
-    return { address: part.address, data };
-  }));
-  return images;
+    if (magic !== 0x50aa || table.getUint32(offset + 28, true) !== 0) throw invalid();
+    entries.push({ type: bytes[offset + 2], subtype: bytes[offset + 3],
+      address: table.getUint32(offset + 4, true), size: table.getUint32(offset + 8, true),
+    });
+  }
+
+  const app0 = entries.find(({ type, subtype }) => type === 0 && subtype === 0x10);
+  const app1 = entries.find(({ type, subtype }) => type === 0 && subtype === 0x11);
+  const legacy = app0?.size === 0x140000;
+  const slotSize = legacy ? 0x140000 : SLOT_SIZE;
+  const otaAddress = USB_FLASH_LAYOUT[2].address;
+  const layout = [
+    [1, 2, 0x9000, 0x5000], // NVS
+    [1, 0, otaAddress, 0x2000], // OTA selection records
+    [0, 0x10, USB_FLASH_LAYOUT[3].address, slotSize],
+    [0, 0x11, legacy ? 0x150000 : 0x200000, slotSize],
+    [1, 3, 0x3f0000, 0x10000], // core dump
+  ];
+  if (legacy) layout.push([1, 0x82, 0x290000, 0x160000]); // SPIFFS
+  if (entries.length !== layout.length || !layout.every(([type, subtype, address, size]) =>
+    entries.some(entry => entry.type === type && entry.subtype === subtype &&
+      entry.address === address && entry.size === size))) {
+    throw invalid();
+  }
+  return { otaAddress, apps: [app0, app1] };
+}
+
+function otaSequence(bytes) {
+  const record = view(bytes);
+  const sequence = record.getUint32(0, true);
+  const state = record.getUint32(24, true);
+  if (sequence === 0xffffffff || state === 3 || state === 4) return null;
+
+  // esp_rom_crc32_le(UINT32_MAX, ota_seq, 4) complements the seed and result.
+  let crc = 0;
+  for (const byte of bytes.subarray(0, 4)) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return (~crc >>> 0) === record.getUint32(28, true) ? sequence : null;
+}
+
+function inspectInstalledApp(bytes, slotSize) {
+  const application = view(bytes);
+  const segmentSize = application.getUint32(28, true);
+  if (bytes[0] !== 0xe9 || bytes[1] < 1 || bytes[1] > 16 || application.getUint16(12, true) !== 5 ||
+      segmentSize < APP_DESCRIPTOR_SIZE || segmentSize > slotSize - APP_DESCRIPTOR_OFFSET ||
+      application.getUint32(APP_DESCRIPTOR_OFFSET, true) !== 0xabcd5432) {
+    throw new Error('無法讀取 BPX PRO 的應用程式標頭。');
+  }
+  const decoder = new TextDecoder();
+  const field = (offset, length = 32) => {
+    const value = bytes.subarray(offset, offset + length);
+    const end = value.indexOf(0);
+    return end >= 0 ? decoder.decode(value.subarray(0, end)) : '';
+  };
+  const markerOffset = APP_DESCRIPTOR_OFFSET + APP_DESCRIPTOR_SIZE;
+  const markerBytes = bytes.subarray(markerOffset);
+  const markerEnd = markerBytes.indexOf(0);
+  const marker = decoder.decode(markerEnd < 0 ? markerBytes : markerBytes.subarray(0, markerEnd));
+  const explicitBoard = marker.startsWith('BRD_BPX_') && marker !== 'BRD_BPX_OTA_IMAGE_V1_C3';
+  if (field(80) !== 'BRD_BPX_PRO_IDF' || (explicitBoard && marker !== BPX_PRO_TARGET)) {
+    throw new Error('裝置上的韌體與 BPX PRO 型號不相容。');
+  }
+  const version = field(48).trim();
+  if (!/^[\x20-\x7e]+$/.test(version)) throw new Error('無法辨識 BPX PRO 的韌體版本。');
+  return { version, target: BPX_PRO_TARGET };
+}
+
+async function readInstalledFirmware(loader, transport) {
+  loader.FLASH_READ_TIMEOUT = METADATA_READ_TIMEOUT; // The bundled default is for bulk reads.
+  const read = (address, size) => readFlashMetadata(loader, transport, address, size);
+  const { otaAddress, apps } = inspectPartitions(await read(USB_FLASH_LAYOUT[1].address, PARTITION_TABLE_SIZE));
+  const first = otaSequence(await read(otaAddress, OTA_RECORD_SIZE));
+  const second = otaSequence(await read(otaAddress + FLASH_SECTOR_SIZE, OTA_RECORD_SIZE));
+  const sequence = Math.max(first ?? -1, second ?? -1);
+  // These layouts have no factory partition. ESP-IDF defaults to ota_0 when both records are invalid.
+  const slot = sequence === -1 ? 0 : ((sequence - 1) >>> 0) % apps.length;
+  const { address, size } = apps[slot];
+  const selected = inspectInstalledApp(await read(address, APP_PREFIX_SIZE), size);
+
+  // ESP-IDF can boot the other slot if verification of the selected image fails.
+  const alternate = apps[1 - slot];
+  const bytes = await read(alternate.address, APP_PREFIX_SIZE);
+  if (bytes[0] !== 0xe9) return selected;
+  try {
+    return { ...selected, alternateVersion: inspectInstalledApp(bytes, alternate.size).version };
+  } catch {
+    return { ...selected, alternateVersion: null };
+  }
+}
+
+function validateImages(images) {
+  if (!Array.isArray(images) || images.length !== USB_FLASH_LAYOUT.length ||
+      !USB_FLASH_LAYOUT.every(({ address, maxSize }, index) => {
+        const part = images[index];
+        return part?.address === address && part.data instanceof Uint8Array &&
+          part.data.length > 0 && part.data.length <= maxSize;
+      })) {
+    throw new Error('USB 韌體檔案與本裝置的分區配置不符。');
+  }
+}
+
+async function writeImages(loader, transport, images, { onStage = () => {}, onProgress = () => {} } = {}) {
+  let size = 0;
+  const offsets = images.map(({ data }) => {
+    const start = size;
+    size += data.length;
+    return start;
+  });
+
+  onStage('writing');
+  await loader.writeFlash({
+    ...USB_FLASH_SETTINGS,
+    fileArray: images,
+    eraseAll: false,
+    compress: true,
+    calculateMD5Hash: image => hex(md5(image)),
+    reportProgress(index, written, total) {
+      const bytes = Math.floor(images[index].data.length * written / total);
+      onProgress(offsets[index] + bytes, size);
+    },
+  });
+
+  onStage('restarting');
+  return { restarted: await restartUsbDevice(loader, transport) };
+}
+
+export async function connectUsbDevice(port, { loadTools = loadEsptool, onStage = () => {} } = {}) {
+  const { loader, transport } = await createLoader(port, loadTools);
+  let closed;
+  let flashing;
+  const close = restart => {
+    closed ??= (async () => {
+      const restarted = restart && await restartUsbDevice(loader, transport);
+      await cleanup(() => transport.disconnect());
+      return { restarted };
+    })();
+    return closed;
+  };
+
+  try {
+    await enterDownloadMode(loader, onStage);
+    onStage('checking');
+    const firmware = await readInstalledFirmware(loader, transport);
+    return {
+      ...firmware,
+      async flash(images, options) {
+        if (closed || flashing) throw new Error('USB 連線無法開始更新，請重新連線。');
+        validateImages(images);
+        flashing = Promise.resolve().then(async () => {
+          try {
+            return await writeImages(loader, transport, images, options);
+          } finally {
+            await close(false);
+          }
+        });
+        return flashing;
+      },
+      async disconnect() {
+        if (flashing) await flashing.catch(() => {});
+        return close(true);
+      },
+    };
+  } catch (error) {
+    await close(loader.chip?.CHIP_NAME === 'ESP32-C3');
+    throw error;
+  }
 }
 
 export async function flashUsbFirmware(port, images, {
-  loadTools = loadEsptool,
-  onStage = () => {},
-  onProgress = () => {},
+  loadTools = loadEsptool, onStage = () => {}, onProgress = () => {},
 } = {}) {
-  const { Transport, ESPLoader } = await loadTools();
-  const transport = new Transport(port);
+  validateImages(images);
+  const { loader, transport } = await createLoader(port, loadTools);
   try {
-    const loader = new ESPLoader({ transport, baudrate: 460800, romBaudrate: 115200 });
-    onStage('connecting');
-    await loader.main();
-    if (loader.chip.CHIP_NAME !== 'ESP32-C3') throw new Error('請選擇 BRD BPX PRO 的 ESP32-C3 序列埠。');
-    if (await loader.detectFlashSize() !== USB_FLASH_SETTINGS.flashSize) {
-      throw new Error('無法確認裝置使用本韌體所需的 4 MB Flash。');
-    }
-
-    let size = 0;
-    const offsets = images.map(({ data }) => {
-      const start = size;
-      size += data.length;
-      return start;
-    });
-
-    onStage('writing');
-    await loader.writeFlash({
-      ...USB_FLASH_SETTINGS,
-      fileArray: images,
-      eraseAll: false,
-      compress: true,
-      calculateMD5Hash: image => hex(md5(image)),
-      reportProgress(index, written, total) {
-        const bytes = Math.floor(images[index].data.length * written / total);
-        onProgress(offsets[index] + bytes, size);
-      },
-    });
-
-    onStage('restarting');
-    try {
-      await loader.after('hard_reset');
-      return { restarted: true };
-    } catch {
-      return { restarted: false };
-    }
+    await enterDownloadMode(loader, onStage);
+    return await writeImages(loader, transport, images, { onStage, onProgress });
   } finally {
-    // Native USB may disconnect as the chip resets. Keep the original write result.
-    await transport.disconnect().catch(() => {});
+    // Native USB can disconnect during reset. Keep the original write result.
+    await cleanup(() => transport.disconnect());
   }
 }

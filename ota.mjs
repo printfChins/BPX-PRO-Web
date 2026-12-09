@@ -8,6 +8,7 @@ const CONTROL = 'c7570011-9040-4c7b-87b1-086ef858ace7';
 const DATA = 'c7570012-9040-4c7b-87b1-086ef858ace7';
 const STATUS = 'c7570013-9040-4c7b-87b1-086ef858ace7';
 const TARGET = 'c7570014-9040-4c7b-87b1-086ef858ace7';
+const VERSION = 'c7570015-9040-4c7b-87b1-086ef858ace7';
 const PROJECT = 'BRD_BPX_PRO_IDF';
 const IMAGE_TAG_OFFSET = 288;
 const IMAGE_TAG_END = IMAGE_TAG_OFFSET + BPX_PRO_TARGET.length;
@@ -42,13 +43,13 @@ export function inspectFirmware(bytes) {
   if (bytes[0] !== 0xe9 || header.getUint16(12, true) !== 5 ||
       header.getUint32(28, true) < IMAGE_TAG_END + 1 - 32 ||
       header.getUint32(32, true) !== 0xabcd5432) {
-    throw new Error('請選擇 ESP32-C3 的應用程式映像 .bin。');
+    throw new Error('韌體的 ESP32-C3 應用程式標頭無效。');
   }
   const decoder = new TextDecoder();
   const field = offset => decoder.decode(bytes.subarray(offset, offset + 32)).split('\0')[0];
   const target = decoder.decode(bytes.subarray(IMAGE_TAG_OFFSET, IMAGE_TAG_END));
   if (field(80) !== PROJECT || target !== BPX_PRO_TARGET || bytes[IMAGE_TAG_END] !== 0) {
-    throw new Error('此檔案缺少相容的 BPX PRO 專用標記。請使用本頁提供的新版韌體。');
+    throw new Error('韌體缺少相容的 BPX PRO 專用標記。');
   }
   return { version: field(48), target };
 }
@@ -64,6 +65,17 @@ async function readDeviceTarget(service) {
   const target = new TextDecoder().decode(await characteristic.readValue());
   if (target !== BPX_PRO_TARGET) throw new Error('裝置型號與 BPX PRO 專用韌體不相容。');
   return target;
+}
+
+async function readFirmwareVersion(service) {
+  let characteristic;
+  try {
+    characteristic = await service.getCharacteristic(VERSION);
+  } catch (error) {
+    if (error.name === 'NotFoundError') return null;
+    throw error;
+  }
+  return new TextDecoder().decode(await characteristic.readValue()).trim();
 }
 
 function decodeStatus(value) {
@@ -107,14 +119,16 @@ export class OtaClient {
   #data;
   #status;
   #target;
+  #firmwareVersion;
   #id = crypto.getRandomValues(new Uint8Array(1))[0];
 
-  constructor(device, control, data, status, target) {
+  constructor(device, control, data, status, target, firmwareVersion) {
     this.#device = device;
     this.#control = control;
     this.#data = data;
     this.#status = status;
     this.#target = target;
+    this.#firmwareVersion = firmwareVersion;
   }
 
   static async connect(device) {
@@ -122,11 +136,12 @@ export class OtaClient {
     try {
       const service = await gatt.getPrimaryService(OTA_SERVICE);
       const target = await readDeviceTarget(service);
+      const firmwareVersion = await readFirmwareVersion(service);
       const control = await service.getCharacteristic(CONTROL);
       const data = await service.getCharacteristic(DATA);
       const status = await service.getCharacteristic(STATUS);
       await status.startNotifications();
-      return new OtaClient(device, control, data, status, target);
+      return new OtaClient(device, control, data, status, target, firmwareVersion);
     } catch (error) {
       gatt.disconnect();
       throw error;
@@ -134,6 +149,7 @@ export class OtaClient {
   }
 
   get connected() { return this.#device.gatt.connected; }
+  get firmwareVersion() { return this.#firmwareVersion; }
   disconnect() { this.#device.gatt.disconnect(); }
 
   #nextId() {

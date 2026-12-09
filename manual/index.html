@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f5f2">
+  <meta name="description" content="BRD BPX PRO 操作說明書，包含裝置導覽、螢幕畫面、設定、校準與電力管理。">
+  <title>BPX PRO 操作說明書</title>
+  <link rel="icon" href="./assets/device.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./manual.css">
+  <script type="module" src="./manual.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#manual.content">跳到說明內容</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="#overview" aria-label="BPX PRO 說明書首頁">
+        <span class="brand-mark" aria-hidden="true">BRD</span>
+        <span class="brand-name">BPX PRO<span>操作說明書</span></span>
+      </a>
+      <button class="button button-outline" id="manage" type="button" hidden disabled>分頁管理</button>
+    </div>
+  </header>
+
+  <div class="manual-layout">
+    <aside class="toc">
+      <p class="toc-label" id="toc-label">說明書目錄</p>
+      <nav class="chapter-nav" id="chapter-nav" aria-labelledby="toc-label"></nav>
+      <p class="firmware-version" id="firmware-version" hidden></p>
+    </aside>
+    <main id="manual.content" class="manual-content" tabindex="-1">
+      <p class="page-message" id="page-message" role="status">載入說明書中…</p>
+      <article id="article" hidden></article>
+      <nav id="adjacent" class="adjacent" aria-label="相鄰分頁" hidden></nav>
+    </main>
+  </div>
+
+  <dialog id="manager" aria-labelledby="manager-title" aria-describedby="manager-help">
+    <form id="editor" class="editor">
+      <header class="dialog-header">
+        <div>
+          <h2 id="manager-title">分頁管理</h2>
+          <p id="manager-help">儲存後會套用到這個瀏覽器。匯出 <code>pages.json</code> 可更新 GitHub Pages 上的公開內容。</p>
+        </div>
+        <button class="button button-outline" id="close-manager" type="button">關閉</button>
+      </header>
+      <div class="editor-grid">
+        <section class="page-list-panel" aria-label="分頁順序">
+          <div id="edit-pages" class="edit-pages" aria-label="選擇編輯分頁"></div>
+          <button class="button button-outline" id="add-page" type="button">新增分頁</button>
+          <div class="reorder-actions" aria-label="排序動作">
+            <button class="button button-outline" id="move-up" type="button">上移</button>
+            <button class="button button-outline" id="move-down" type="button">下移</button>
+          </div>
+        </section>
+        <section class="edit-fields" aria-label="分頁內容">
+          <div class="title-fields">
+            <label>分頁名稱<input id="edit-title" maxlength="36" required></label>
+            <label>頁面標題<input id="edit-heading" maxlength="80" required></label>
+          </div>
+          <label>簡介<textarea id="edit-summary" rows="2" maxlength="260"></textarea></label>
+          <label>內容<textarea id="edit-content" rows="9" maxlength="18000" aria-describedby="editor-help" spellcheck="false"></textarea></label>
+          <p class="field-help" id="editor-help">用 <code>##</code> 加小標題，<code>-</code> 加項目，空一行分段。獨立一行加入 <code>[[preview:main]]</code> 可插入主畫面預覽。</p>
+          <button class="button button-text" id="remove-page" type="button">移除這個分頁</button>
+        </section>
+      </div>
+      <p class="editor-status" id="editor-status" role="status"></p>
+      <footer class="dialog-actions">
+        <div class="file-actions">
+          <button class="button button-outline" id="import-pages" type="button">匯入 JSON</button>
+          <input id="pages-file" type="file" accept=".json,application/json" hidden>
+          <button class="button button-outline" id="export-pages" type="button">匯出 JSON</button>
+          <button class="button button-text" id="restore-pages" type="button">載入發布版</button>
+        </div>
+        <button class="button button-primary" type="submit">儲存變更</button>
+      </footer>
+    </form>
+  </dialog>
+  <noscript><p class="no-script">請啟用 JavaScript 以閱讀並管理說明書。</p></noscript>
+</body>
+</html>

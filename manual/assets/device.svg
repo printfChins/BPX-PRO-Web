@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 75.2 62">
+  <title>BPX PRO</title>
+  <defs>
+    <linearGradient id="housing-edge" x2="0%" y2="100%">
+      <stop stop-color="#f79b45"/>
+      <stop offset="1" stop-color="#cb6d23"/>
+    </linearGradient>
+    <linearGradient id="housing-face" x2="27%" y2="100%">
+      <stop stop-color="#f18e35"/>
+      <stop offset=".57" stop-color="#ef8b31"/>
+      <stop offset="1" stop-color="#e9822b"/>
+    </linearGradient>
+    <linearGradient id="mount-finish" x2="0%" y2="100%">
+      <stop stop-color="#dcd8cb"/>
+      <stop offset=".62" stop-color="#bbb7ac"/>
+      <stop offset="1" stop-color="#79776f"/>
+    </linearGradient>
+    <linearGradient id="display-glass" x2="36%" y2="100%">
+      <stop stop-color="#29241e"/>
+      <stop offset=".68" stop-color="#12100c"/>
+      <stop offset="1" stop-color="#1b1712"/>
+    </linearGradient>
+    <linearGradient id="button-face" x2="0%" y2="100%">
+      <stop stop-color="#ee912e"/>
+      <stop offset="1" stop-color="#d47624"/>
+    </linearGradient>
+    <radialGradient id="indicator-lens" cx="38%" cy="32%" r="70%">
+      <stop stop-color="#53483a"/>
+      <stop offset=".56" stop-color="#211b13"/>
+      <stop offset="1" stop-color="#0c0a08"/>
+    </radialGradient>
+
+    <g id="mount">
+      <path d="M38.5503 15 V14.5 L41.0503 12 H44.0503 V15 Z
+               M57.4503 15 V12 H60.4503 L62.9503 14.5 V15 Z"
+            fill="#c7742e" stroke="#32251a" stroke-width=".17"/>
+      <path d="M41.0503 12 V15 M60.4503 12 V15"
+            fill="none" stroke="#875021" stroke-width=".13"/>
+      <path d="M44.7003 15 L44.2003 14.5 V13.1 L44.7003 12.6 V6
+               A3 3 0 0 1 47.7003 3 H53.8003 A3 3 0 0 1 56.8003 6
+               V12.6 L57.3003 13.1 V14.5 L56.8003 15 Z
+               M45.2003 6 A2.5 2.5 0 0 1 47.7003 3.5 H53.8003
+               A2.5 2.5 0 0 1 56.3003 6 V7.1 H54.8003 V12.6 H46.7003
+               V7.1 H45.2003 Z"
+            fill="url(#mount-finish)" fill-rule="evenodd" stroke="#38352f" stroke-width=".15"/>
+      <path d="M44.7003 7.3319 L45.2003 7.1 V12.6
+               M56.8003 7.3319 L56.3003 7.1 V12.6
+               M44.7003 12.6 H46.7503 M54.7503 12.6 H56.8003
+               M44.2003 13.1 H46.7503 M54.7503 13.1 H57.3003
+               M44.2003 14.5 H46.7503 M54.7503 14.5 H57.3003
+               M44.7003 12.6 V15 M56.8003 12.6 V15"
+            fill="none" stroke="#625f56" stroke-width=".11"/>
+      <path d="M46.7503 15 V11.75 L48.2503 10.25 H53.2503 L54.7503 11.75 V15 Z"
+            fill="#d5cfc0" stroke="#453c2e" stroke-width=".15"/>
+      <path d="M46.7503 11.75 H54.7503 M46.7503 12.25 H54.7503"
+            fill="none" stroke="#857a6b" stroke-width=".11"/>
+    </g>
+  </defs>
+
+  <use href="#mount"/>
+  <use href="#mount" transform="translate(0 62) scale(1 -1)"/>
+
+  <g id="housing">
+    <rect x="3" y="15" width="69.2" height="32" rx="5"
+          fill="url(#housing-edge)" stroke="#362319" stroke-width=".22"/>
+    <path d="M8 16 H46.7503 V15 H54.7503 V16 H67.2 A4 4 0 0 1 71.2 20
+             V42 A4 4 0 0 1 67.2 46 H54.7503 V47 H46.7503 V46 H8
+             A4 4 0 0 1 4 42 V20 A4 4 0 0 1 8 16 Z"
+          fill="url(#housing-face)" stroke="#63371e" stroke-width=".14"/>
+  </g>
+
+  <g id="display">
+    <rect x="10.1" y="19.0244" width="24.7" height="14" rx="3.1"
+          fill="#bd6824" stroke="#3b2619" stroke-width=".17"/>
+    <rect id="display-aperture" x="10.7" y="19.6244" width="23.5" height="12.8" rx="2.5"
+          fill="url(#display-glass)" stroke="#160e09" stroke-width=".18"/>
+  </g>
+
+  <circle id="charge-indicator" cx="63.324" cy="24.2003" r="1.15"
+          fill="url(#indicator-lens)" stroke="#1a140d" stroke-width=".18"/>
+
+  <g id="action-button" stroke-linejoin="round">
+    <path d="M54.7507 47 V42.1343 A.3 .3 0 0 0 54.6238 41.8892
+             A4.9 4.9 0 1 1 60.2776 41.8892 A.3 .3 0 0 0 60.1507 42.1343 V47 Z"
+          fill="#bb661f" stroke="#492b18" stroke-width=".15"/>
+    <path d="M55.2457 47 V46.3 L55.4507 46.0101 V42.1343
+             A1 1 0 0 0 55.0276 41.3175 A4.2 4.2 0 1 1 59.8738 41.3175
+             A1 1 0 0 0 59.4507 42.1343 V46.0101 L59.6557 46.3 V47 Z"
+          fill="url(#button-face)" stroke="#4a2a17" stroke-width=".13"/>
+    <path d="M55.6507 47 V42.0294 A1 1 0 0 0 55.2107 41.2009
+             A4 4 0 1 1 59.6907 41.2009 A1 1 0 0 0 59.2507 42.0294 V47"
+          fill="none" stroke="#855324" stroke-width=".1"/>
+    <path d="M55.8507 47 V42.0294 A1.2 1.2 0 0 0 55.3227 41.0352
+             A3.8 3.8 0 1 1 59.5787 41.0352 A1.2 1.2 0 0 0 59.0507 42.0294 V47
+             M54.7507 46 L55.4507 45.7101 M59.4507 45.7101 L60.1507 46
+             M55.4507 45.2167 H55.6507 M59.2507 45.2167 H59.4507
+             M55.2457 46.3 H55.6507 L55.8507 46 H59.0507 L59.2507 46.3 H59.6557"
+          fill="none" stroke="#52321e" stroke-width=".13"/>
+    <path d="M59.0083 35.6206 A2.75 2.75 0 0 1 59.0083 40.1532 L58.5552 39.4939
+             A1.95 1.95 0 0 0 58.5552 36.2799 Z
+             M55.8931 40.1532 A2.75 2.75 0 0 1 55.8931 35.6206 L56.3462 36.2799
+             A1.95 1.95 0 0 0 56.3462 39.4939 Z
+             M57.0507 34.8119 H57.8507 V40.9619 H57.0507 Z"
+          fill="#eae1cc" stroke="#543722" stroke-width=".13"/>
+  </g>
+</svg>

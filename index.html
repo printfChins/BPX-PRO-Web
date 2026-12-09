@@ -1,134 +1,183 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#140b08">
-  <meta name="description" content="透過藍牙 OTA 或 USB 更新 BRD BPX PRO 的 ESP32-C3 韌體。">
-  <title>BRD BPX PRO｜韌體更新</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0e1014">
+  <meta name="description" content="連線 BPX PRO，檢查韌體更新、預覽 TFT 配色並調整裝置參數。">
+  <title>BPX PRO 裝置中心</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.mjs"></script>
 </head>
 <body>
   <main class="shell">
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">B</span>
-        <div>
-          <p class="brand-name">BRD <span>BPX PRO</span></p>
-          <p class="platform">ESP32-C3</p>
-        </div>
-      </div>
-      <a class="download" href="./firmware/BRD_BPX_PRO_IDF.bin" download>下載 PRO 韌體 <span>.bin</span></a>
+    <header class="masthead">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <h1><span class="wordmark">BPX PRO</span> <span class="masthead-title">裝置中心</span></h1>
     </header>
 
-    <section class="hero" aria-labelledby="page-title">
-      <div>
-        <h1 id="page-title">韌體更新</h1>
-        <p>本頁韌體僅適用 BRD BPX PRO。藍牙 OTA 會核對板子型號與韌體標記。</p>
+    <p class="notice status-line" id="notice" role="status"></p>
+
+    <section class="launcher" id="device-picker" aria-labelledby="connect-title">
+      <div class="launcher-top">
+        <div class="launcher-copy">
+          <h2 id="connect-title">連線 BPX PRO</h2>
+          <p class="launcher-release"><strong>V1.0.5</strong> 加入 40–80 MHz 動態調頻，測速期間維持 80 MHz。</p>
+          <nav class="product-links" aria-label="產品說明書與社群">
+            <div class="product-link-group">
+              <a class="manual-link" href="./manual/" target="_blank" rel="noopener">產品說明書</a>
+              <a href="https://www.youtube.com/@CoreNix-coco" target="_blank" rel="noopener">YouTube</a>
+            </div>
+            <div class="product-link-group">
+              <span class="social-handle">@corenix.tw</span>
+              <a href="https://www.instagram.com/corenix.tw/" target="_blank" rel="noopener" aria-label="corenix.tw 的 Instagram">Instagram</a>
+              <a href="https://www.threads.com/@corenix.tw" target="_blank" rel="noopener" aria-label="corenix.tw 的 Threads">Threads</a>
+            </div>
+            <div class="product-link-group">
+              <span class="social-handle">@cococat_3d</span>
+              <a href="https://www.instagram.com/cococat_3d/" target="_blank" rel="noopener" aria-label="cococat_3d 的 Instagram">Instagram</a>
+              <a href="https://www.threads.com/@cococat_3d" target="_blank" rel="noopener" aria-label="cococat_3d 的 Threads">Threads</a>
+            </div>
+          </nav>
+        </div>
+        <div class="connection-methods">
+          <button class="method-card" id="connect-usb" type="button">
+            <span class="method-icon"><span class="connection-icon icon-usb" aria-hidden="true"></span></span>
+            <span class="method-label">USB 有線</span>
+            <span class="method-arrow" aria-hidden="true">→</span>
+          </button>
+          <button class="method-card" id="connect-ble" type="button">
+            <span class="method-icon"><span class="connection-icon icon-bluetooth" aria-hidden="true"></span></span>
+            <span class="method-label">藍牙</span>
+            <span class="method-arrow" aria-hidden="true">→</span>
+          </button>
+        </div>
+        <img class="launcher-display" src="./assets/bpx-pro-outline.svg" width="376" height="310" alt="BPX PRO 產品正面線稿">
       </div>
-      <dl class="release">
-        <dt>內附韌體</dt>
-        <dd id="bundle-version">正在讀取版本…</dd>
-        <dd id="bundle-size" class="release-size"></dd>
-      </dl>
+      <section class="help-card" aria-label="連線說明">
+        <details id="help-usb">
+          <summary>USB 有線連線</summary>
+          <div class="help-copy">
+            <ol>
+              <li>使用 USB 資料線接上 BPX PRO，關閉正在使用該裝置的序列監控程式。</li>
+              <li>在 Android Chrome 上可用 USB-C 資料線，或使用支援 OTG 的轉接器。</li>
+              <li>點選「USB 有線」，在瀏覽器清單選取裝置並允許存取。</li>
+            </ol>
+            <p>網站會暫時切換到下載模式以確認版本。若找不到裝置，可先讓 ESP32-C3 進入 BOOT 下載模式再試。</p>
+          </div>
+        </details>
+        <details id="help-ble">
+          <summary>藍牙連線</summary>
+          <div class="help-copy">
+            <ol>
+              <li>在 BPX PRO 主畫面長按約 1 秒後放開，進入 <kbd>FUNCTIONS</kbd>。</li>
+              <li>選擇 <kbd>BLE CONNECT</kbd>，再從瀏覽器清單選取裝置。</li>
+            </ol>
+            <p>更新韌體前請停止量測，並確認電量至少 20%。</p>
+          </div>
+        </details>
+      </section>
     </section>
 
-    <fieldset class="methods" id="mode-selector">
-      <legend>更新方式</legend>
-      <label class="method">
-        <input type="radio" name="update-mode" id="mode-ble" checked>
-        <span><strong>藍牙 OTA</strong><small>使用板上的 BLE CONNECT</small></span>
-      </label>
-      <label class="method">
-        <input type="radio" name="update-mode" id="mode-usb">
-        <span><strong>USB 有線</strong><small>使用 USB 資料線與序列埠</small></span>
-      </label>
-    </fieldset>
-
-    <div class="layout">
-      <div class="workspace" id="ble-workspace">
-        <section class="panel" aria-labelledby="device-title">
-          <div class="panel-heading">
-            <h2 id="device-title">藍牙裝置</h2>
-            <span id="connection" class="connection" aria-live="polite">尚未連線</span>
+    <div class="hub-layout" id="device-workspace" hidden>
+      <aside class="device-rail">
+        <section class="connection-panel card" aria-labelledby="device-name">
+          <div class="connection-meta">
+            <div class="device-identity">
+              <h2 id="device-name">BPX PRO</h2>
+              <span id="connection-status" class="connection-status" data-connected="false">尚未連線</span>
+            </div>
+            <dl class="transport">
+              <dt>連線方式</dt>
+              <dd id="device-transport">—</dd>
+            </dl>
           </div>
-          <p id="device-detail" class="detail">在裝置上開啟 BLE CONNECT，再從藍牙清單選擇裝置。</p>
-          <div class="actions">
-            <button id="connect" class="primary" type="button" disabled>連線裝置</button>
-            <button id="disconnect" type="button" hidden>中斷連線</button>
+          <div class="connection-actions">
+            <button class="button secondary" id="disconnect" type="button" hidden>中斷連線</button>
+            <button class="button secondary" id="back-to-connect" type="button" hidden>返回連線</button>
           </div>
         </section>
-
-        <section class="panel" aria-labelledby="firmware-title">
-          <h2 id="firmware-title">韌體檔案</h2>
-          <p id="file-detail" class="file-detail" aria-live="polite">尚未選擇韌體</p>
-          <div class="actions">
-            <button id="bundled" type="button" disabled>使用內附韌體</button>
-            <button id="choose-file" type="button" disabled>選擇本機 .bin</button>
-            <input id="file" type="file" accept=".bin" hidden>
-          </div>
-        </section>
-
-        <section class="panel transfer" aria-labelledby="update-title">
-          <div class="panel-heading">
-            <h2 id="update-title">藍牙更新進度</h2>
-            <span id="percent" class="percent" aria-hidden="true">0%</span>
-          </div>
-          <progress id="progress" max="100" value="0" aria-label="藍牙更新進度">0%</progress>
-          <p id="feedback" class="feedback" role="status">連線並選擇韌體後即可開始。</p>
-          <p id="bytes" class="transfer-bytes" hidden></p>
-          <div class="actions">
-            <button id="update" class="primary" type="button" disabled>開始更新</button>
-            <button id="cancel" type="button" hidden>取消更新</button>
-          </div>
-        </section>
-      </div>
-
-      <div class="workspace" id="usb-workspace" hidden>
-        <section class="panel" aria-labelledby="usb-device-title">
-          <div class="panel-heading">
-            <h2 id="usb-device-title">USB 燒錄</h2>
-            <span id="usb-connection" class="connection" aria-live="polite">尚未連線</span>
-          </div>
-          <p id="usb-detail" class="detail">適用 BRD BPX PRO ESP32-C3／4 MB。使用內附完整映像，寫入開機程式、分區表、OTA 初始資料與應用程式。</p>
-          <div class="actions">
-            <button id="usb-update" class="primary" type="button" disabled>選擇序列埠並開始燒錄</button>
-          </div>
-        </section>
-        <section class="panel transfer" aria-labelledby="usb-update-title">
-          <div class="panel-heading">
-            <h2 id="usb-update-title">USB 燒錄進度</h2>
-            <span id="usb-percent" class="percent" aria-hidden="true">0%</span>
-          </div>
-          <progress id="usb-progress" max="100" value="0" aria-label="USB 燒錄進度">0%</progress>
-          <p id="usb-feedback" class="feedback" role="status">正在檢查內附 USB 韌體…</p>
-          <p id="usb-bytes" class="transfer-bytes" hidden></p>
-        </section>
-      </div>
-
-      <aside class="help" id="ble-help" aria-labelledby="ble-help-title">
-        <h2 id="ble-help-title">藍牙準備</h2>
-        <ol>
-          <li>確認電量至少 20%，並停止轉速量測。</li>
-          <li>在主畫面長按約 1 秒後放開，進入 <kbd>FUNCTIONS</kbd>。</li>
-          <li>選擇 <kbd>BLE CONNECT</kbd>，再連線到 <strong>BEYBLADE_TOOL01</strong>。</li>
-        </ol>
-        <p>尚未支援型號識別的 BPX PRO 需先用 USB 更新一次。重新啟動後若螢幕熄滅，請長按電源鍵開機。</p>
+        <nav class="view-navigation" aria-label="裝置功能">
+          <button class="view-button" type="button" data-panel="device" aria-controls="panel-device" aria-pressed="true">韌體</button>
+          <button class="view-button" type="button" data-panel="palette" aria-controls="panel-palette" aria-pressed="false">TFT 配色</button>
+          <button class="view-button" type="button" data-panel="settings" aria-controls="panel-settings" aria-pressed="false">裝置參數</button>
+        </nav>
       </aside>
 
-      <aside class="help" id="usb-help" aria-labelledby="usb-help-title" hidden>
-        <h2 id="usb-help-title">USB 準備</h2>
-        <ol>
-          <li>核對板子為 BRD BPX PRO，接上 USB 資料線並關閉序列監控程式。</li>
-          <li>點選燒錄按鈕，從瀏覽器清單選擇這台 BPX PRO 的序列埠。</li>
-          <li>等待寫入與校驗完成，再拔除資料線。</li>
-        </ol>
-        <p>若無法開始燒錄，可先讓板子進入 <kbd>BOOT</kbd> 下載模式再重試。從舊版 1,280 KiB OTA 分區移植時，請先備份資料。</p>
-      </aside>
+      <div class="workspace" id="hub-views" tabindex="-1">
+        <section class="view" id="panel-device" aria-labelledby="firmware-title">
+          <section class="firmware-card card">
+            <h2 id="firmware-title">韌體更新</h2>
+            <dl class="version-grid">
+              <div class="version-cell">
+                <dt>裝置版本</dt>
+                <dd id="device-version">—</dd>
+              </div>
+              <div class="version-cell latest">
+                <dt>最新版本</dt>
+                <dd id="latest-version">—</dd>
+              </div>
+            </dl>
+            <p class="status-line" id="firmware-message" role="status"></p>
+            <div class="progress-region" id="progress-region" hidden>
+              <progress id="update-progress" max="100" value="0" aria-label="更新進度">0%</progress>
+              <p class="status-line" id="progress-text" role="status"></p>
+            </div>
+            <div class="actions firmware-actions">
+              <button class="button primary" id="update-firmware" type="button" hidden>更新韌體</button>
+              <button class="button secondary" id="cancel-update" type="button" hidden>取消更新</button>
+            </div>
+          </section>
+        </section>
+
+        <section class="view palette-view" id="panel-palette" aria-labelledby="palette-title" hidden>
+          <figure class="preview-card card">
+            <figcaption class="preview-caption">
+              <strong>即時配色預覽</strong>
+              <span>160 × 80</span>
+            </figcaption>
+            <div class="preview-frame">
+              <canvas id="tft-preview" width="160" height="80" role="img" aria-label="BPX PRO TFT 配色即時預覽">TFT 配色即時預覽</canvas>
+            </div>
+            <label class="preview-modes">
+              <span>預覽畫面</span>
+              <select id="preview-scene"></select>
+            </label>
+          </figure>
+
+          <form class="editor-card card" id="palette-form">
+            <h2 id="palette-title">TFT 配色</h2>
+            <label class="palette-search">
+              <span>搜尋色號</span>
+              <input type="search" id="palette-filter" placeholder="例如背景、箭頭、電量">
+            </label>
+            <div class="editor-fields" id="palette-fields"></div>
+            <p class="status-line" id="palette-empty" hidden>沒有符合的色號。</p>
+            <footer class="palette-controls">
+              <p class="status-line" id="palette-status" role="status"></p>
+              <div class="actions">
+                <button class="button secondary" id="palette-defaults" type="button">恢復預設配色</button>
+                <button class="button primary" id="palette-save" type="submit" disabled>儲存到裝置</button>
+              </div>
+            </footer>
+          </form>
+        </section>
+
+        <section class="view" id="panel-settings" aria-labelledby="settings-title" hidden>
+          <form class="editor-card card" id="settings-form">
+            <h2 id="settings-title">裝置參數</h2>
+            <div class="editor-fields" id="settings-fields"></div>
+            <p class="status-line" id="settings-status" role="status"></p>
+            <div class="actions">
+              <button class="button primary" id="settings-save" type="submit" disabled>儲存設定</button>
+            </div>
+          </form>
+        </section>
+      </div>
     </div>
-    <p class="browser-note">請用支援 Web Bluetooth 或 Web Serial 的桌面版 Chrome／Edge，並由 HTTPS 或 localhost 開啟。</p>
-    <noscript><p class="browser-note">請啟用 JavaScript 以使用韌體更新。</p></noscript>
+
+    <noscript><p class="card noscript-message">請啟用 JavaScript 以使用 BPX PRO 裝置中心。</p></noscript>
   </main>
 </body>
 </html>

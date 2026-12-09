@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "firmware": "V1.0.2",
+  "pages": [
+    {
+      "id": "overview",
+      "title": "裝置導覽",
+      "heading": "認識 BPX PRO",
+      "summary": "選取圖旁文字可查看各部位的用途。",
+      "content": ""
+    },
+    {
+      "id": "quick-start",
+      "title": "快速上手",
+      "heading": "UI介面操作方式",
+      "summary": "",
+      "content": "## 開機\n按住右下按鈕看到 `BOOT SYSTEM` 後放開。\n\n[[preview:boot]]\n\n## 關機\n- **在三個主要頁面按住 2 秒** 等待顯示 `POWER OFF` 三秒倒數後關機。倒數中短按可取消關機。\n\n[[preview:power-off]]\n\n## 切換介面\n- **短按** 在三個主要頁面循環。\n\n[[preview:navigation]]\n\n## 設置介面\n- 按住約 1 秒後 看到動畫提示便可放開 \n- 短按切換選項，長按選取\n\n[[preview:functions]]"
+    },
+    {
+      "id": "screens",
+      "title": "介面介紹",
+      "heading": "讀懂量測畫面",
+      "summary": "",
+      "content": "## MAIN 主畫面\n- `WAIT` 等待裝載或下一次量測。剛結束量測時仍可能保留上一發結果。\n- `LOADED` 已偵測到裝載，裝置準備量測。\n- `HOLD` 量測結束後，`SP` 旁的黃色數值暫時保留本次峰值。\n\n[[preview:main]]\n\n## CURVE 曲線比較\n`CURVE` 用相同座標尺度比較最近兩發。\n\n[[preview:curve]]\n\n## HISTORY 歷史紀錄\n`HISTORY` 顯示最近六筆峰值紀錄。\n\n[[preview:history]]"
+    },
+    {
+      "id": "settings",
+      "title": "功能與設定",
+      "heading": "FUNCTIONS 與設定選單",
+      "summary": "從主要頁面長按進入 FUNCTIONS。短按切換選項，長按約 1 秒確認選項。",
+      "content": "### BLE CONNECT\n選取 `BLE CONNECT` 開始藍牙廣播。連線成功後回到主畫面，在等待連線時長按可取消。\n\n[[preview:ble-connect]]\n\n### SENSOR\n在 `SENSOR` 查看裝載與測速感測器的訊號，也能進行裝載IR校準和調整SP IR 功率。\n\n[[preview:sensor]]\n\n### INFO\n`FW VER`、`SHOTS`、`MAX RPM` 依序顯示韌體版本、累積紀錄筆數與歷史峰值。長按返回。\n\n[[preview:info]]\n\n## SETTINGS 設定選單\n從 `FUNCTIONS` 進入 `SETTINGS`。短按可捲動至各項設定。\n\n[[preview:settings]]\n\n### SCREEN 螢幕\n`BRIGHTNESS` 可從 10% 到 100% 循環調整。選 `ROTATE 180` 可切換螢幕方向。\n\n[[preview:screen-settings]]\n\n### BLUETOOTH 藍牙\n`TX POWER` 可選 0、3、6、9 dBm。預設 0 dBm 即可。\n\n[[preview:bluetooth-settings]]\n\n### AUTO SHUTDOWN 省電\n`AUTO OFF` 設定閒置 1~10 分鐘後關機。`SCREEN DIM` 設定 15 秒、30 秒或 1 分鐘後調暗。\n\n[[preview:idle-settings]]\n\n### FACTORY RESET 恢復原廠設定\n恢復原廠設定會清除設定及歷史。長按確認後有 5 秒倒數，倒數中短按可取消。\n\n[[preview:factory-reset]]"
+    },
+    {
+      "id": "sensors",
+      "title": "感測與校準",
+      "heading": "SENSOR 與裝載校準",
+      "summary": "在 SENSOR 檢查感測讀值、調整並儲存 SP IR 功率，或校準 LOAD 裝載門檻。",
+      "content": "## 感測器診斷\n- `LOAD` 顯示裝載感測的 ADC 讀值。裝上和取下陀螺時可比較讀值。\n- 計量條右側箭頭為裝載檢測門檻。\n- `SP` 顯示測速感測器的即時訊號。\n- 選取 `SP IR` 長按進入功率調整，如檢測**編碼盤黑色部分數值過低(顯示數值<2300)**，可適度降低功率減少反射率。\n\n[[preview:sensor]]\n\n## 校準 LOAD\n1. 選取左上方的校準圖示，長按進入。\n2. 畫面顯示 `REMOVE` 時取下陀螺，保持空載並按住約 1 秒取樣。\n3. 顯示 `ATTACH` 時裝上陀螺，保持穩定後再按住約 1 秒。\n4. 在測試畫面裝上與取下陀螺，確認 `LOADED` 和 `EMPTY` 能正確切換。\n5. 按下按鈕開啟選項，短按選 `SAVE` 並長按儲存。`RESTART` 重新校準，`CANCEL` 離開。\n\n[[preview:load-calibration]]"
+    },
+    {
+      "id": "power",
+      "title": "電力與充電",
+      "heading": "電量、低電與關機",
+      "summary": "查看估算電量，了解低電警示、充電中的主畫面與關機流程。",
+      "content": "## 低電警示\n電量過低時進入該畫面，請及時充電。充至10%電量後將解除鎖定。\n\n[[preview:low-battery]]"
+    }
+  ]
+}
