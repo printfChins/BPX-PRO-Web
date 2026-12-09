@@ -13,15 +13,19 @@ const ui = Object.fromEntries([
   'update-progress', 'progress-text', 'progress-region', 'notice', 'tft-preview', 'palette-fields',
   'palette-form', 'palette-save', 'palette-defaults', 'palette-status', 'settings-form',
   'settings-status', 'settings-save', 'settings-fields',
-  'device-picker', 'device-workspace', 'hub-views', 'back-to-connect',
+  'device-picker', 'device-workspace', 'hub-views', 'back-to-connect', 'retry-usb', 'inspect-usb-firmware',
   'preview-scene', 'palette-download', 'palette-upload', 'palette-import',
 ].map(id => [id, document.getElementById(id)]));
 const bluetoothReady = isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const usbReady = isSecureContext && usbSupported();
 const legacyVersionLabel = '舊版（未回報版本）';
+const connectionLabels = {
+  idle: '尚未連線', connecting: '正在連線…', connected: '已連線',
+  waiting: '等待裝置開機', download: '下載模式',
+};
 const panels = [...document.querySelectorAll('[data-panel]')];
 const preventExit = event => { event.preventDefault(); event.returnValue = true; };
-const canDisconnect = () => !busy || busy.kind === 'connecting';
+const canDisconnect = () => !busy || (busy.kind === 'connecting' && isConnected(connection));
 
 let connection;
 let busy;
@@ -95,15 +99,18 @@ function parameterChanges(current) {
 function render() {
   const current = connection;
   const connected = isConnected(current);
-  const inWorkspace = Boolean(current?.inspected);
+  const inWorkspace = Boolean(current?.port || current?.ready);
   const connecting = busy?.kind === 'connecting';
+  const waitingForUsb = Boolean(current?.port && !current.detached && !connected);
+  const downloading = connected && current.kind === 'usb' && !current.configuration;
+  const status = downloading ? 'download' : connected ? 'connected' :
+    connecting ? 'connecting' : waitingForUsb ? 'waiting' : 'idle';
   ui['device-picker'].hidden = inWorkspace;
   ui['device-workspace'].hidden = !inWorkspace;
   ui['device-picker'].setAttribute('aria-busy', String(connecting && !inWorkspace));
-  ui['connection-status'].dataset.connected = String(connected);
-  ui['connection-status'].dataset.state = connecting && !connected ? 'connecting' : 'idle';
-  ui['connection-status'].textContent = connected ? '已連線' :
-    connecting ? '正在連線…' : current?.inspected ? '已檢查' : '尚未連線';
+  ui['connection-status'].dataset.connected = String(status === 'connected');
+  ui['connection-status'].dataset.state = status;
+  ui['connection-status'].textContent = connectionLabels[status];
   ui['device-name'].textContent = current?.device?.name || 'BPX PRO';
   ui['device-transport'].textContent = current ? (current.kind === 'usb' ? 'USB 有線' : '藍牙') : '—';
   ui['device-version'].textContent = current?.installed === null ? legacyVersionLabel : current?.installed || '—';
@@ -115,6 +122,10 @@ function render() {
   ui['connect-usb'].dataset.working = String(connecting && current?.kind === 'usb');
   ui['back-to-connect'].hidden = !inWorkspace;
   ui['back-to-connect'].disabled = !canDisconnect();
+  ui['retry-usb'].hidden = !current?.port || connected || connecting;
+  ui['retry-usb'].disabled = Boolean(busy);
+  ui['inspect-usb-firmware'].hidden = !waitingForUsb || connecting;
+  ui['inspect-usb-firmware'].disabled = Boolean(busy);
   ui['update-firmware'].hidden = !availableUpdate(current);
   ui['update-firmware'].disabled = Boolean(busy);
   ui['progress-region'].hidden = !progressStage;
@@ -288,16 +299,19 @@ function showProgress(stage, written = 0, total = 0) {
   render();
 }
 
-async function connect(kind) {
+async function connect(kind, { usbPort, inspectFirmware = false } = {}) {
   if (busy || isConnected(connection)) return;
-  const current = { kind };
+  connection?.unlisten?.();
+  const current = { kind, port: usbPort };
   const operation = { kind: 'connecting' };
   connection = current;
   busy = operation;
   progressStage = undefined;
   selectPanel('device');
   showDisconnectedSettings();
-  message('notice', kind === 'ble' ? '請在瀏覽器清單中選擇 BPX PRO。' : '請選擇 BPX PRO 的 USB 連接埠。');
+  message('notice', usbPort ? '正在確認 USB 裝置與韌體版本…' : kind === 'ble' ?
+    '請在瀏覽器清單中選擇 BPX PRO。' : '請選擇 BPX PRO 的 USB 連接埠。');
+  message('firmware-message', '');
   render();
   try {
     if (kind === 'ble') {
@@ -310,20 +324,28 @@ async function connect(kind) {
       await current.ota.info();
       current.installed = current.ota.firmwareVersion;
     } else {
-      const port = await requestUsbPort();
+      const port = current.port ?? await requestUsbPort();
       current.port = port;
       const disconnected = watchConnection(current, port, 'disconnect');
       message('notice', '正在確認 USB 裝置與韌體版本…');
-      current.usb = await connectUsbConfiguration(port, { onDisconnect: disconnected });
-      if (current.usb) current.configuration = current.usb.configuration;
-      else if (!current.detached) {
+      render();
+      if (inspectFirmware) {
         current.usb = await connectUsbDevice(port, {
           onStage(stage) {
             if (connection === current && stage === 'checking') message('notice', '正在讀取裝置型號與已安裝版本…');
           },
         });
-        message('settings-status', '更新韌體並重新連線後，即可透過 USB 修改設定。');
-        message('palette-status', '更新韌體並重新連線後，即可透過 USB 儲存配色。');
+        message('settings-status', '裝置開機並完成 USB 連線後即可修改設定。');
+        message('palette-status', '裝置開機並完成 USB 連線後即可儲存配色。');
+      } else {
+        current.usb = await connectUsbConfiguration(port, { onDisconnect: disconnected });
+        current.configuration = current.usb?.configuration;
+        if (!current.usb && !current.detached) {
+          message('notice', '');
+          message('firmware-message', '請開啟 BPX PRO，等 TFT 顯示畫面後按「重試 USB 連線」。舊版韌體可用「檢查舊版韌體」。', 'warning');
+          ui['hub-views'].focus({ preventScroll: true });
+          return;
+        }
       }
       if (!current.usb) throw new Error('USB 裝置已中斷連線。');
       current.installed = current.usb.version;
@@ -333,15 +355,13 @@ async function connect(kind) {
       return;
     }
     current.ready = true;
-    current.inspected = true;
     message('notice', '');
     render();
     ui['hub-views'].focus({ preventScroll: true });
     await Promise.all([checkRelease(current), ...(kind === 'ble' || current.configuration ? [readConfiguration(current)] : [])]);
-    if (kind === 'usb' && !current.configuration && connection === current && current.releaseState !== 'available') {
-      const result = await closeConnection(current, true);
-      if (result?.restarted) message('notice', '已讀取裝置版本，USB 檢查完成。');
-      else message('notice', 'USB 檢查完成。若螢幕維持關閉，請重新啟動裝置。');
+    if (inspectFirmware && connection === current && !current.detached && current.releaseState !== 'available') {
+      await closeConnection(current, true);
+      if (connection === current) message('notice', '已讀取裝置版本。使用 USB 設定前，請確認裝置已開機，再重新連線。');
     }
   } catch (error) {
     const chosen = current.device || current.usb || current.unlisten;
@@ -474,6 +494,10 @@ for (const { id, label } of TFT_PREVIEW_FRAMES) ui['preview-scene'].add(new Opti
 ui['preview-scene'].addEventListener('change', () => palette.setMode(ui['preview-scene'].value));
 ui['connect-ble'].addEventListener('click', () => connect('ble'));
 ui['connect-usb'].addEventListener('click', () => connect('usb'));
+ui['retry-usb'].addEventListener('click', () => connect('usb', { usbPort: connection?.detached ? undefined : connection?.port }));
+ui['inspect-usb-firmware'].addEventListener('click', () => {
+  if (connection?.port && !connection.detached) connect('usb', { usbPort: connection.port, inspectFirmware: true });
+});
 ui['back-to-connect'].addEventListener('click', async () => {
   if (!connection || !canDisconnect()) return;
   busy = { kind: 'disconnecting' };

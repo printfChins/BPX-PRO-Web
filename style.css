@@ -277,7 +277,7 @@ kbd {
 }
 .connection-status::before { width: 0.42rem; aspect-ratio: 1; border-radius: 50%; background: currentColor; content: ""; }
 .connection-status[data-connected="true"] { color: var(--positive); }
-.connection-status[data-state="connecting"] { color: var(--warning); }
+.connection-status:is([data-state="connecting"], [data-state="waiting"], [data-state="download"]) { color: var(--warning); }
 
 .transport { color: var(--muted); font-size: 0.86rem; }
 .connection-actions { margin-top: 0.24rem; }
