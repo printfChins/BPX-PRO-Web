@@ -176,6 +176,7 @@ button, input { font: inherit; }
   color: var(--secondary);
 }
 
+.launcher-flash { display: grid; }
 .launcher-flash .actions { margin-top: 0.35rem; }
 .launcher-flash .status-line:empty { margin-top: 0; }
 

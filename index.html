@@ -7,8 +7,8 @@
   <meta name="description" content="連線 BPX PRO，檢查韌體更新、預覽 TFT 配色並調整裝置參數。">
   <title>BPX 裝置中心</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css?v=20261210-usb-flash">
-  <script type="module" src="./app.mjs?v=20261210-usb-flash"></script>
+  <link rel="stylesheet" href="./style.css?v=20261210-flash-card">
+  <script type="module" src="./app.mjs?v=20261210-flash-card"></script>
 </head>
 <body>
   <main class="shell">
@@ -89,8 +89,36 @@
             <span class="method-arrow" aria-hidden="true">→</span>
           </button>
           <div class="launcher-flash">
-            <div class="actions">
-              <button class="button primary" id="flash-firmware" type="button">燒入韌體</button>
+            <button class="method-card" id="flash-firmware" type="button">
+              <span class="method-icon">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="20"
+                  height="20"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M10 12h4" />
+                  <path d="M10 17h4" />
+                  <path d="M10 7h4" />
+                  <path d="M18 12h2" />
+                  <path d="M18 18h2" />
+                  <path d="M18 6h2" />
+                  <path d="M4 12h2" />
+                  <path d="M4 18h2" />
+                  <path d="M4 6h2" />
+                  <rect x="6" y="2" width="12" height="20" rx="2" />
+                </svg>
+              </span>
+              <span class="method-label">燒入韌體</span>
+              <span class="method-arrow" aria-hidden="true">→</span>
+            </button>
+            <div class="actions firmware-actions">
               <button class="button secondary" id="cancel-flash" type="button" hidden>取消等待</button>
             </div>
             <div class="progress-region" id="flash-progress-region" hidden>

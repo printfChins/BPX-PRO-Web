@@ -1,4 +1,4 @@
-Lucide USB and Bluetooth icons
+Lucide USB, Bluetooth and Microchip icons
 https://github.com/lucide-icons/lucide/tree/main/icons
 
 ISC License

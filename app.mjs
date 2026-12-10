@@ -124,6 +124,7 @@ function render() {
   ui['connect-ble'].dataset.working = String(connecting && current?.kind === 'ble');
   ui['connect-usb'].dataset.working = String(connecting && current?.kind === 'usb');
   ui['flash-firmware'].disabled = !usbReady || Boolean(busy);
+  ui['flash-firmware'].dataset.working = String(busy?.kind === 'flashing');
   ui['cancel-flash'].hidden = busy?.kind !== 'flashing' ||
     ['permission', 'writing', 'restarting'].includes(busy.stage);
   ui['cancel-flash'].disabled = Boolean(busy?.flashAbort?.signal.aborted);
