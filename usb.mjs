@@ -1,8 +1,8 @@
 import { md5 } from './md5.mjs';
 import { BPX_PRO_TARGET, inspectFirmware, SLOT_SIZE } from './ota.mjs';
-import { ESPRESSIF_VID, USB_SERIAL_JTAG_PID } from './usb-serial.mjs';
+import { ESPRESSIF_VID, USB_SERIAL_JTAG_PID, withUsbSerialJtagPort } from './usb-serial.mjs?v=20261210-usb-flash';
 
-export { requestUsbPort, usbSupported } from './usb-serial.mjs';
+export { requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported } from './usb-serial.mjs?v=20261210-usb-flash';
 
 export const APP_IMAGE = 'BRD_BPX_PRO_IDF.bin';
 export const USB_FLASH_SETTINGS = { flashMode: 'dio', flashFreq: '80m', flashSize: '4MB' };
@@ -32,7 +32,28 @@ async function loadEsptool() {
   const { ESPLoader, Transport } = await import('./vendor/esptool-js-0.7.1.mjs');
   // Version 0.7.1 leaves its writer locked when a transfer fails.
   class UsbTransport extends Transport {
+    connect(...options) {
+      this.connectionSignal?.throwIfAborted();
+      return super.connect(...options);
+    }
+
+    setDTR(active) {
+      this.connectionSignal?.throwIfAborted();
+      return super.setDTR(active);
+    }
+
+    setRTS(active) {
+      this.connectionSignal?.throwIfAborted();
+      return super.setRTS(active);
+    }
+
+    read(timeout) {
+      // The bundled reader polls its buffer until the command deadline even after USB detach.
+      return runUntilAbort(() => super.read(timeout), this.connectionSignal);
+    }
+
     async write(data) {
+      this.connectionSignal?.throwIfAborted();
       const writer = this.device.writable?.getWriter();
       if (!writer) throw new Error('USB 連線已中斷，請重新連線。');
       try {
@@ -338,15 +359,88 @@ export async function connectUsbDevice(port, { loadTools = loadEsptool, onStage 
 }
 
 export async function flashUsbFirmware(port, images, {
-  loadTools = loadEsptool, onStage = () => {}, onProgress = () => {},
+  loadTools = loadEsptool, onStage = () => {}, onProgress = () => {}, checkDevice, beginWrite, signal,
 } = {}) {
-  validateImages(images);
+  const prepareImages = typeof images === 'function';
+  if (!prepareImages) validateImages(images);
   const { loader, transport } = await createLoader(port, loadTools);
+  let ready = false;
+  let writing = false;
+  transport.connectionSignal = signal;
   try {
+    signal?.throwIfAborted();
     await enterDownloadMode(loader, onStage);
+    ready = true;
+    signal?.throwIfAborted();
+    if (checkDevice) await checkDevice(loader);
+    if (prepareImages) {
+      onStage('preparing');
+      images = await images();
+      validateImages(images);
+    }
+    signal?.throwIfAborted();
+    if (beginWrite) await beginWrite();
+    transport.connectionSignal = undefined;
+    writing = true;
     return await writeImages(loader, transport, images, { onStage, onProgress });
   } finally {
+    transport.connectionSignal = undefined;
+    if (ready && !writing && signal?.aborted && signal.reason?.name !== 'NetworkError') {
+      await restartUsbDevice(loader, transport);
+    }
     // Native USB can disconnect during reset. Keep the original write result.
     await cleanup(() => transport.disconnect());
+  }
+}
+
+async function runUntilAbort(operation, signal) {
+  if (!signal) return operation();
+  signal.throwIfAborted();
+  let abort;
+  const interrupted = new Promise((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([operation(), interrupted]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+export async function installUsbFirmware({
+  environment = globalThis.navigator, fetchFile = fetch, loadTools = loadEsptool,
+  onStage = () => {}, onProgress, signal,
+} = {}) {
+  const installation = new AbortController();
+  const active = signal ? AbortSignal.any([signal, installation.signal]) : installation.signal;
+  const fetchSignal = AbortSignal.any([active, AbortSignal.timeout(60000)]);
+  // Prepare the release alongside USB discovery so downloads never delay entering the bootloader.
+  const release = loadUsbManifest(fetchFile, fetchSignal).then(async manifest => ({
+    version: manifest.version,
+    images: await loadUsbImages(manifest, fetchFile, fetchSignal),
+  }));
+  const tools = Promise.resolve().then(loadTools);
+  void release.catch(error => installation.abort(error));
+  void tools.catch(error => installation.abort(error));
+
+  let deviceMac;
+  try {
+    const result = await withUsbSerialJtagPort((port, attempt, beginWrite) =>
+      flashUsbFirmware(port, async () => (await runUntilAbort(() => release, attempt)).images, {
+        loadTools: () => tools,
+        signal: attempt,
+        async checkDevice(loader) {
+          const mac = await loader.chip.readMac?.(loader);
+          if (deviceMac && deviceMac !== mac) throw new Error('請重新接上原本要燒錄的 BPX PRO。');
+          deviceMac = mac;
+        },
+        beginWrite,
+        onStage,
+        onProgress,
+      }), { environment, signal: active, onStage });
+    return { ...result, version: (await release).version };
+  } finally {
+    installation.abort();
   }
 }

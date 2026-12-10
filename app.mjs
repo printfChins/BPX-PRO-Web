@@ -1,5 +1,7 @@
 import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs';
-import { connectUsbDevice, loadUsbImages, loadUsbManifest, requestUsbPort, usbSupported } from './usb.mjs';
+import {
+  connectUsbDevice, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported,
+} from './usb.mjs?v=20261210-usb-flash';
 import { connectUsbConfiguration } from './usb-settings.mjs';
 import { firmwareUpdateState, loadReleaseApplication } from './release.mjs';
 import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs';
@@ -15,6 +17,7 @@ const ui = Object.fromEntries([
   'settings-status', 'settings-save', 'settings-fields',
   'device-picker', 'device-workspace', 'hub-views', 'back-to-connect', 'retry-usb', 'inspect-usb-firmware',
   'preview-scene', 'palette-download', 'palette-upload', 'palette-import',
+  'flash-firmware', 'cancel-flash', 'flash-progress', 'flash-progress-region', 'flash-status',
 ].map(id => [id, document.getElementById(id)]));
 const bluetoothReady = isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const usbReady = isSecureContext && usbSupported();
@@ -120,6 +123,10 @@ function render() {
   ui['connect-usb'].disabled = !usbReady || connected || Boolean(busy);
   ui['connect-ble'].dataset.working = String(connecting && current?.kind === 'ble');
   ui['connect-usb'].dataset.working = String(connecting && current?.kind === 'usb');
+  ui['flash-firmware'].disabled = !usbReady || Boolean(busy);
+  ui['cancel-flash'].hidden = busy?.kind !== 'flashing' ||
+    ['permission', 'writing', 'restarting'].includes(busy.stage);
+  ui['cancel-flash'].disabled = Boolean(busy?.flashAbort?.signal.aborted);
   ui['back-to-connect'].hidden = !inWorkspace;
   ui['back-to-connect'].disabled = !canDisconnect();
   ui['retry-usb'].hidden = !current?.port || connected || connecting;
@@ -377,6 +384,64 @@ async function connect(kind, { usbPort, inspectFirmware = false } = {}) {
   }
 }
 
+async function installFirmware() {
+  if (!usbReady || busy) return;
+  const flashAbort = new AbortController();
+  const operation = { kind: 'flashing', stage: 'searching', flashAbort };
+  busy = operation;
+  const progress = ui['flash-progress'];
+  const progressRegion = ui['flash-progress-region'];
+  progress.value = 0;
+  progressRegion.hidden = true;
+  message('notice', '');
+  message('flash-status', `正在尋找 ${USB_SERIAL_JTAG_NAME}…`);
+  render();
+
+  try {
+    const result = await installUsbFirmware({
+      signal: flashAbort.signal,
+      onStage(stage) {
+        operation.stage = stage;
+        const descriptions = {
+          permission: `請在瀏覽器清單選擇 ${USB_SERIAL_JTAG_NAME} 並允許存取。`,
+          connecting: '已找到裝置，正在進入下載模式…',
+          waiting: 'USB 已斷線，正在等待裝置重新連線…',
+          preparing: '正在下載並校驗韌體…',
+          writing: '正在寫入韌體…',
+          restarting: '韌體已校驗，正在重新啟動裝置…',
+        };
+        if (stage === 'writing') {
+          progressRegion.hidden = false;
+          window.addEventListener('beforeunload', preventExit);
+        }
+        message('flash-status', descriptions[stage]);
+        render();
+      },
+      onProgress(written, total) {
+        const percent = Math.min(99, Math.floor(written * 100 / total));
+        if (progress.value === percent) return;
+        progress.value = percent;
+        message('flash-status', `正在寫入韌體… ${percent}%`);
+      },
+    });
+    progress.value = 100;
+    const restart = result.restarted ? '' : ' 請重新啟動裝置。';
+    message('flash-status', `已燒入 ${result.version}。${restart}`, 'success');
+  } catch (error) {
+    progressRegion.hidden = true;
+    if (flashAbort.signal.aborted || (error.name === 'NotFoundError' && operation.stage === 'permission')) {
+      message('flash-status', '已取消燒錄。');
+    } else {
+      const detail = error.name === 'TimeoutError' ? '載入韌體逾時，請確認網路連線後重試。' : error.message;
+      message('flash-status', `燒錄失敗。 ${detail}`, 'error');
+    }
+  } finally {
+    busy = undefined;
+    window.removeEventListener('beforeunload', preventExit);
+    render();
+  }
+}
+
 async function updateFirmware() {
   const current = connection;
   if (busy || !availableUpdate(current)) return;
@@ -494,6 +559,12 @@ for (const { id, label } of TFT_PREVIEW_FRAMES) ui['preview-scene'].add(new Opti
 ui['preview-scene'].addEventListener('change', () => palette.setMode(ui['preview-scene'].value));
 ui['connect-ble'].addEventListener('click', () => connect('ble'));
 ui['connect-usb'].addEventListener('click', () => connect('usb'));
+ui['flash-firmware'].addEventListener('click', installFirmware);
+ui['cancel-flash'].addEventListener('click', () => {
+  if (busy?.kind !== 'flashing' || ui['cancel-flash'].hidden) return;
+  busy.flashAbort.abort();
+  render();
+});
 ui['retry-usb'].addEventListener('click', () => connect('usb', { usbPort: connection?.detached ? undefined : connection?.port }));
 ui['inspect-usb-firmware'].addEventListener('click', () => {
   if (connection?.port && !connection.detached) connect('usb', { usbPort: connection.port, inspectFirmware: true });

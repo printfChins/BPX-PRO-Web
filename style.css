@@ -176,28 +176,8 @@ button, input { font: inherit; }
   color: var(--secondary);
 }
 
-.connection-icon { display: block; position: relative; width: 1.05rem; height: 1.2rem; }
-.icon-usb::before, .icon-usb::after, .icon-bluetooth::before, .icon-bluetooth::after {
-  position: absolute;
-  content: "";
-}
-
-.icon-usb::before {
-  width: 0.46rem; height: 0.48rem; top: 0; left: 0.3rem;
-  border: 1.4px solid currentColor; border-bottom: 0; border-radius: 0.1rem 0.1rem 0 0;
-}
-.icon-usb::after {
-  width: 0.95rem; height: 0.55rem; left: 0.05rem; top: 0.47rem;
-  border: 1.4px solid currentColor; border-radius: 0.15rem;
-}
-
-.icon-bluetooth { width: 0.6rem; border-left: 1.4px solid currentColor; }
-.icon-bluetooth::before, .icon-bluetooth::after {
-  width: 0.48rem; height: 0.48rem; left: -0.24rem;
-  border-top: 1.4px solid currentColor; border-right: 1.4px solid currentColor; transform: rotate(45deg);
-}
-.icon-bluetooth::before { top: 0.09rem; }
-.icon-bluetooth::after { bottom: 0.09rem; }
+.launcher-flash .actions { margin-top: 0.35rem; }
+.launcher-flash .status-line:empty { margin-top: 0; }
 
 .help-card { margin-top: 1rem; border-top: 1px solid var(--stroke); color: var(--muted); }
 .help-card details + details { border-top: 1px solid var(--stroke); }

@@ -1,5 +1,11 @@
 export const ESPRESSIF_VID = 0x303a;
 export const USB_SERIAL_JTAG_PID = 0x1001;
+export const USB_SERIAL_JTAG_NAME = 'USB JTAG/serial debug unit';
+
+const serialJtagFilter = { usbVendorId: ESPRESSIF_VID, usbProductId: USB_SERIAL_JTAG_PID };
+const usbJtagFilter = { vendorId: ESPRESSIF_VID, productId: USB_SERIAL_JTAG_PID };
+const usbUnavailable = '此瀏覽器無法使用 USB 序列連線，請使用支援的瀏覽器並從 HTTPS 或 localhost 開啟。';
+const INITIAL_DISCOVERY_MS = 500;
 
 // The ESP32-C3 Serial/JTAG descriptor has CDC control/data interfaces 0/1 and a JTAG interface 2.
 class UsbSerialPort extends EventTarget {
@@ -148,13 +154,111 @@ export async function requestUsbPort(environment = globalThis.navigator) {
   const transport = transportFor(environment);
   if (transport === 'serial') {
     return isAndroid(environment)
-      ? environment.serial.requestPort({ filters: [{ usbVendorId: ESPRESSIF_VID, usbProductId: USB_SERIAL_JTAG_PID }] })
+      ? environment.serial.requestPort({ filters: [serialJtagFilter] })
       : environment.serial.requestPort();
   }
   if (transport === 'usb') {
     const usb = environment.usb;
-    const device = await usb.requestDevice({ filters: [{ vendorId: ESPRESSIF_VID, productId: USB_SERIAL_JTAG_PID }] });
+    const device = await usb.requestDevice({ filters: [usbJtagFilter] });
     return new UsbSerialPort(usb, device);
   }
-  throw new Error('此瀏覽器無法使用 USB 序列連線，請使用支援的瀏覽器並從 HTTPS 或 localhost 開啟。');
+  throw new Error(usbUnavailable);
+}
+
+const multipleUsbBoards = () => new Error(
+  `找到多個 ${USB_SERIAL_JTAG_NAME}。請只接上要燒錄的 BPX PRO 後重試。`,
+);
+
+function waitForUsbDevice(host, getDevices, eventDevice, matches, signal, timeout) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    let timer;
+    function finish(settle, value) {
+      clearTimeout(timer);
+      host.removeEventListener('connect', connect);
+      signal.removeEventListener('abort', abort);
+      settle(value);
+    }
+    function abort() { finish(reject, signal.reason); }
+    function connect(event) {
+      const device = eventDevice(event);
+      if (device && device.connected !== false && matches(device)) finish(resolve, device);
+    }
+    async function scan() {
+      try {
+        const devices = (await getDevices()).filter(device => device.connected !== false && matches(device));
+        if (devices.length > 1) throw multipleUsbBoards();
+        if (devices.length) finish(resolve, devices[0]);
+      } catch (error) {
+        finish(reject, error);
+      }
+    }
+
+    host.addEventListener('connect', connect);
+    signal.addEventListener('abort', abort, { once: true });
+    if (timeout) timer = setTimeout(() => finish(resolve), timeout);
+    void scan();
+  });
+}
+
+export async function withUsbSerialJtagPort(operation, { environment, signal, onStage }) {
+  const transport = transportFor(environment);
+  if (!transport) throw new Error(usbUnavailable);
+  const serial = transport === 'serial';
+  const host = environment[transport];
+  const getDevices = () => serial ? host.getPorts() : host.getDevices();
+  const eventDevice = event => serial ? (event.port ?? event.target) : event.device;
+  const matches = device => {
+    // Web Serial exposes USB IDs only. WebUSB can also expose the product descriptor.
+    if (serial) {
+      const info = device.getInfo?.();
+      return info?.usbVendorId === ESPRESSIF_VID && info.usbProductId === USB_SERIAL_JTAG_PID;
+    }
+    return device.vendorId === ESPRESSIF_VID && device.productId === USB_SERIAL_JTAG_PID &&
+      (!device.productName || device.productName.trim().toLowerCase() === USB_SERIAL_JTAG_NAME.toLowerCase());
+  };
+
+  // Listen during a brief enumeration gap before falling back to the permission chooser.
+  let device = await waitForUsbDevice(host, getDevices, eventDevice, matches, signal, INITIAL_DISCOVERY_MS);
+  if (!device) {
+    signal.throwIfAborted();
+    onStage('permission');
+    device = await (serial ? host.requestPort({ filters: [serialJtagFilter] }) :
+      host.requestDevice({ filters: [usbJtagFilter] }));
+    if (!matches(device)) throw new Error(`請選擇 ${USB_SERIAL_JTAG_NAME}。`);
+  }
+
+  const serialNumber = serial ? undefined : device.serialNumber;
+  const matchesTarget = candidate => matches(candidate) && (!serialNumber || candidate.serialNumber === serialNumber);
+  for (;;) {
+    signal.throwIfAborted();
+    let writing = false;
+    const disconnected = new AbortController();
+    const attemptSignal = AbortSignal.any([signal, disconnected.signal]);
+    const onDisconnect = event => {
+      if (eventDevice(event) === device) disconnected.abort(new DOMException('USB 裝置已中斷連線。', 'NetworkError'));
+    };
+    host.addEventListener('disconnect', onDisconnect);
+    try {
+      if (device.connected === false) throw new Error('USB 裝置已中斷連線。');
+      const port = serial ? device : new UsbSerialPort(host, device);
+      return await operation(port, attemptSignal, async () => {
+        const devices = await getDevices();
+        attemptSignal.throwIfAborted();
+        if (devices.some(candidate => candidate !== device && candidate.connected !== false && matchesTarget(candidate))) {
+          throw multipleUsbBoards();
+        }
+        writing = true;
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (writing || (!disconnected.signal.aborted && device.connected !== false &&
+          (await getDevices()).includes(device))) throw error;
+    } finally {
+      host.removeEventListener('disconnect', onDisconnect);
+    }
+
+    onStage('waiting');
+    device = await waitForUsbDevice(host, getDevices, eventDevice, matchesTarget, signal);
+  }
 }

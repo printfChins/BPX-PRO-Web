@@ -7,8 +7,8 @@
   <meta name="description" content="連線 BPX PRO，檢查韌體更新、預覽 TFT 配色並調整裝置參數。">
   <title>BPX 裝置中心</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css?v=20261209-usb">
-  <script type="module" src="./app.mjs?v=20261209-usb"></script>
+  <link rel="stylesheet" href="./style.css?v=20261210-usb-flash">
+  <script type="module" src="./app.mjs?v=20261210-usb-flash"></script>
 </head>
 <body>
   <main class="shell">
@@ -43,15 +43,61 @@
         </div>
         <div class="connection-methods">
           <button class="method-card" id="connect-usb" type="button">
-            <span class="method-icon"><span class="connection-icon icon-usb" aria-hidden="true"></span></span>
+            <span class="method-icon">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="20"
+                height="20"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="10" cy="7" r="1" />
+                <circle cx="4" cy="20" r="1" />
+                <path d="M4.7 19.3 19 5" />
+                <path d="m21 3-3 1 2 2Z" />
+                <path d="M9.26 7.68 5 12l2 5" />
+                <path d="m10 14 5 2 3.5-3.5" />
+                <path d="m18 12 1-1 1 1-1 1Z" />
+              </svg>
+            </span>
             <span class="method-label">USB 有線</span>
             <span class="method-arrow" aria-hidden="true">→</span>
           </button>
           <button class="method-card" id="connect-ble" type="button">
-            <span class="method-icon"><span class="connection-icon icon-bluetooth" aria-hidden="true"></span></span>
+            <span class="method-icon">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="20"
+                height="20"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="m7 7 10 10-5 5V2l5 5L7 17" />
+              </svg>
+            </span>
             <span class="method-label">藍牙</span>
             <span class="method-arrow" aria-hidden="true">→</span>
           </button>
+          <div class="launcher-flash">
+            <div class="actions">
+              <button class="button primary" id="flash-firmware" type="button">燒入韌體</button>
+              <button class="button secondary" id="cancel-flash" type="button" hidden>取消等待</button>
+            </div>
+            <div class="progress-region" id="flash-progress-region" hidden>
+              <progress id="flash-progress" max="100" value="0" aria-label="燒錄進度">0%</progress>
+            </div>
+            <p class="status-line" id="flash-status" role="status"></p>
+          </div>
         </div>
         <img class="launcher-display" src="./assets/bpx-pro-outline.svg" width="376" height="310" alt="BPX PRO 產品正面線稿">
       </div>
@@ -64,6 +110,7 @@
               <li>在 Android Chrome 上可用 USB-C 資料線，或使用支援 OTG 的轉接器。</li>
               <li>點選「USB 有線」，在瀏覽器清單選取裝置並允許存取。</li>
             </ol>
+            <p>空白板燒錄時請只接上要燒錄的 BPX PRO，再按「燒入韌體」。首次使用請在瀏覽器清單選擇 USB JTAG/serial debug unit 並允許存取。</p>
             <p>BPX PRO 開機後可透過 USB 讀取與儲存設定。若顯示「等待裝置開機」，請等 TFT 顯示畫面後重試。舊版韌體可選「檢查舊版韌體」進入下載模式。</p>
             <p>若找不到裝置，可讓 ESP32-C3 進入 BOOT 下載模式後重試韌體更新。</p>
           </div>
