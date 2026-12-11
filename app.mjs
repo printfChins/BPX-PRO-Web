@@ -1,7 +1,7 @@
 import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs';
 import {
   connectUsbDevice, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported,
-} from './usb.mjs?v=20261210-usb-flash';
+} from './usb.mjs?v=20261211-board-check';
 import { connectUsbConfiguration } from './usb-settings.mjs';
 import { firmwareUpdateState, loadReleaseApplication } from './release.mjs';
 import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs';
@@ -406,6 +406,7 @@ async function installFirmware() {
         const descriptions = {
           permission: `請在瀏覽器清單選擇 ${USB_SERIAL_JTAG_NAME} 並允許存取。`,
           connecting: '已找到裝置，正在進入下載模式…',
+          checking: '正在確認裝置型號…',
           waiting: 'USB 已斷線，正在等待裝置重新連線…',
           preparing: '正在下載並校驗韌體…',
           writing: '正在寫入韌體…',

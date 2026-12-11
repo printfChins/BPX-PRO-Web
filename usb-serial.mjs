@@ -165,11 +165,11 @@ export async function requestUsbPort(environment = globalThis.navigator) {
   throw new Error(usbUnavailable);
 }
 
-const multipleUsbBoards = () => new Error(
-  `找到多個 ${USB_SERIAL_JTAG_NAME}。請只接上要燒錄的 BPX PRO 後重試。`,
+const multipleUsbBoards = productName => new Error(
+  `找到多個 ${USB_SERIAL_JTAG_NAME}。請只接上要燒錄的 ${productName} 後重試。`,
 );
 
-function waitForUsbDevice(host, getDevices, eventDevice, matches, signal, timeout) {
+function waitForUsbDevice(host, getDevices, eventDevice, matches, signal, productName, timeout) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     let timer;
@@ -187,7 +187,7 @@ function waitForUsbDevice(host, getDevices, eventDevice, matches, signal, timeou
     async function scan() {
       try {
         const devices = (await getDevices()).filter(device => device.connected !== false && matches(device));
-        if (devices.length > 1) throw multipleUsbBoards();
+        if (devices.length > 1) throw multipleUsbBoards(productName);
         if (devices.length) finish(resolve, devices[0]);
       } catch (error) {
         finish(reject, error);
@@ -201,7 +201,7 @@ function waitForUsbDevice(host, getDevices, eventDevice, matches, signal, timeou
   });
 }
 
-export async function withUsbSerialJtagPort(operation, { environment, signal, onStage }) {
+export async function withUsbSerialJtagPort(operation, { environment, signal, onStage, productName = 'BPX PRO' }) {
   const transport = transportFor(environment);
   if (!transport) throw new Error(usbUnavailable);
   const serial = transport === 'serial';
@@ -219,7 +219,7 @@ export async function withUsbSerialJtagPort(operation, { environment, signal, on
   };
 
   // Listen during a brief enumeration gap before falling back to the permission chooser.
-  let device = await waitForUsbDevice(host, getDevices, eventDevice, matches, signal, INITIAL_DISCOVERY_MS);
+  let device = await waitForUsbDevice(host, getDevices, eventDevice, matches, signal, productName, INITIAL_DISCOVERY_MS);
   if (!device) {
     signal.throwIfAborted();
     onStage('permission');
@@ -246,7 +246,7 @@ export async function withUsbSerialJtagPort(operation, { environment, signal, on
         const devices = await getDevices();
         attemptSignal.throwIfAborted();
         if (devices.some(candidate => candidate !== device && candidate.connected !== false && matchesTarget(candidate))) {
-          throw multipleUsbBoards();
+          throw multipleUsbBoards(productName);
         }
         writing = true;
       });
@@ -259,6 +259,6 @@ export async function withUsbSerialJtagPort(operation, { environment, signal, on
     }
 
     onStage('waiting');
-    device = await waitForUsbDevice(host, getDevices, eventDevice, matchesTarget, signal);
+    device = await waitForUsbDevice(host, getDevices, eventDevice, matchesTarget, signal, productName);
   }
 }

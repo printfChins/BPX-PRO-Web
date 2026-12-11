@@ -7,40 +7,32 @@
   <meta name="description" content="連線 BPX PRO，檢查韌體更新、預覽 TFT 配色並調整裝置參數。">
   <title>BPX 裝置中心</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css?v=20261210-flash-card">
-  <script type="module" src="./app.mjs?v=20261210-flash-card"></script>
+  <link rel="stylesheet" href="./style.css?v=20261211-mobile-product">
+  <script type="module" src="./products.mjs?v=20261211-mobile-product"></script>
+  <script type="module" src="./app.mjs?v=20261211-board-check"></script>
 </head>
 <body>
   <main class="shell">
     <header class="masthead">
+      <details class="mobile-menu">
+        <summary aria-label="網站選單"><span class="menu-icon" aria-hidden="true"></span></summary>
+        <nav class="product-navigation" aria-label="網站導覽" data-product-navigation="bpx-pro"></nav>
+      </details>
       <h1>BPX 裝置中心</h1>
     </header>
 
     <p class="notice status-line" id="notice" role="status"></p>
 
-    <section class="launcher" id="device-picker" aria-labelledby="connect-title">
+    <section class="launcher product-launcher" id="device-picker" aria-labelledby="connect-title">
+      <nav class="product-navigation" aria-label="網站導覽" data-product-navigation="bpx-pro"></nav>
       <div class="launcher-top">
         <div class="launcher-copy">
           <h2 id="connect-title">BPX PRO</h2>
-          <nav class="product-links" aria-label="產品說明書與社群">
-            <div class="product-link-group">
-              <a class="manual-link" href="./manual/" target="_blank" rel="noopener">說明書</a>
-            </div>
-            <div class="product-link-group">
-              <span class="social-handle">@corenix.tw</span>
-              <a href="https://www.instagram.com/corenix.tw/" target="_blank" rel="noopener" aria-label="corenix.tw 的 Instagram">Instagram</a>
-              <a href="https://www.threads.com/@corenix.tw" target="_blank" rel="noopener" aria-label="corenix.tw 的 Threads">Threads</a>
-            </div>
-            <div class="product-link-group">
-              <span class="social-handle">@cococat_3d</span>
-              <a href="https://www.instagram.com/cococat_3d/" target="_blank" rel="noopener" aria-label="cococat_3d 的 Instagram">Instagram</a>
-              <a href="https://www.threads.com/@cococat_3d" target="_blank" rel="noopener" aria-label="cococat_3d 的 Threads">Threads</a>
-            </div>
-            <div class="product-link-group">
-              <a href="https://www.youtube.com/@CoreNix-coco" target="_blank" rel="noopener">YouTube</a>
-            </div>
-          </nav>
+          <div class="product-links">
+            <a href="./manual/" target="_blank" rel="noopener" aria-label="BPX PRO 說明書">說明書</a>
+          </div>
         </div>
+        <img class="launcher-display" src="./assets/bpx-pro-outline.svg" width="376" height="310" alt="BPX PRO 產品正面線稿">
         <div class="connection-methods">
           <button class="method-card" id="connect-usb" type="button">
             <span class="method-icon">
@@ -127,7 +119,6 @@
             <p class="status-line" id="flash-status" role="status"></p>
           </div>
         </div>
-        <img class="launcher-display" src="./assets/bpx-pro-outline.svg" width="376" height="310" alt="BPX PRO 產品正面線稿">
       </div>
       <section class="help-card" aria-label="連線說明">
         <details id="help-usb">

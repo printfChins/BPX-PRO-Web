@@ -21,6 +21,18 @@ export const PARAMETERS = [
   { id: 3, label: '量測結束門檻', unit: '%', min: 1, max: 100, step: 1 },
 ];
 
+export const BPX_PARAMETERS = [
+  { id: 1, label: '偵測模式', min: 0, max: 1, step: 1, options: [[0, '裝載偵測（LOAD）'], [1, '自動偵測（AUTO）']] },
+  { id: 2, label: '自動偵測門檻', unit: 'RPM', min: 1, max: 59999, step: 1 },
+  { id: 3, label: '結束判定', unit: '%', min: 1, max: 100, step: 1 },
+  { id: 6, label: '鎖定時間', unit: 'ms', min: 1000, max: 10000, step: 1 },
+  { id: 4, label: '充電時關閉藍牙', min: 0, max: 1, step: 1, options: [[0, '關閉'], [1, '開啟']] },
+  { id: 8, label: '螢幕顯示方向', min: 0, max: 1, step: 1, options: [[0, '正向'], [1, '反向（180°）']] },
+  { id: 5, label: '電池容量', unit: 'mAh', min: 100, max: 5000, step: 1 },
+  { id: 7, label: '充電補償電流', unit: 'mA', min: 10, max: 1000, step: 1 },
+];
+const bpxExtendedParameters = [[5, '8'], [6, '9'], [7, 'a'], [8, 'b']];
+
 function accept(reply, expected) {
   const code = reply.getUint8(4);
   if (code !== expected) throw new Error(settingsErrors[code] ?? `無法儲存設定（${code}）。`);
@@ -30,20 +42,22 @@ function accept(reply, expected) {
 export class SettingsClient {
   #exchangePacket;
   #readOptional;
+  #bpx;
   #sequence = crypto.getRandomValues(new Uint8Array(1))[0];
 
-  constructor(exchangePacket, readOptional) {
+  constructor(exchangePacket, readOptional, { bpx = false } = {}) {
     this.#exchangePacket = exchangePacket;
     this.#readOptional = readOptional;
+    this.#bpx = bpx;
   }
 
-  static async connect(device) {
+  static async connect(device, options) {
     const service = await device.gatt.getPrimaryService(SETTINGS_SERVICE);
     const request = await service.getCharacteristic(uuid('2'));
     const response = await service.getCharacteristic(uuid('3'));
     await response.startNotifications();
     return new SettingsClient((packet, saving) => exchangeBle(device, request, response, packet, saving),
-      (suffix, length) => readOptional(service, suffix, length));
+      (suffix, length) => readOptional(service, suffix, length), options);
   }
 
   #exchange(opcode, parameter = 0, value = 0, scene = 0) {
@@ -59,6 +73,17 @@ export class SettingsClient {
       return new Map([[3, result.getUint8(10)], [5, result.getUint8(6)], [6, result.getUint8(7)], [7, result.getUint16(8, true)]]);
     }
     const result = accept(await this.#exchange(command.read), status.ok);
+    if (this.#bpx) {
+      const values = new Map([
+        [1, result.getUint8(7)], [2, result.getUint16(8, true)],
+        [3, result.getUint8(15)], [4, result.getUint8(10)],
+      ]);
+      for (const [id, suffix] of bpxExtendedParameters) {
+        const value = await this.#readOptional(suffix, 4);
+        if (value) values.set(id, value.getUint16(0, true));
+      }
+      return values;
+    }
     const values = new Map([[3, result.getUint8(15)]]);
     const pwm = await this.#readOptional('5', 4);
     if (pwm) {
@@ -126,8 +151,9 @@ export class SettingsClient {
   }
 
   async saveParameters(changes) {
+    const parameters = this.#bpx ? BPX_PARAMETERS : PARAMETERS;
     for (const [id, value] of changes) {
-      const parameter = PARAMETERS.find(item => item.id === id);
+      const parameter = parameters.find(item => item.id === id);
       const valid = parameter && value >= parameter.min && value <= parameter.max && (value - parameter.min) % parameter.step === 0;
       if (!Number.isInteger(value) || !valid) throw new Error('數值超出裝置支援的範圍。');
     }

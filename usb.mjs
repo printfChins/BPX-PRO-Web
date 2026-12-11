@@ -22,6 +22,8 @@ const OTA_RECORD_SIZE = 32;
 const APP_PREFIX_SIZE = 320;
 const APP_DESCRIPTOR_OFFSET = 32;
 const APP_DESCRIPTOR_SIZE = 256;
+const LEGACY_OTA1_ADDRESS = 0x150000;
+const OTA1_ADDRESS = 0x200000;
 const METADATA_READ_TIMEOUT = 3000;
 const CLEANUP_TIMEOUT = 1800;
 const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -176,8 +178,8 @@ async function readFlashMetadata(loader, transport, address, size) {
   return bytes;
 }
 
-function inspectPartitions(bytes) {
-  const invalid = () => new Error('無法辨識 BPX PRO 的 Flash 分區表。');
+export function inspectPartitions(bytes, productName = 'BPX PRO') {
+  const invalid = () => new Error(`無法辨識 ${productName} 的 Flash 分區表。`);
   const table = view(bytes);
   const entries = [];
   for (let offset = 0; offset < bytes.length; offset += PARTITION_ENTRY_SIZE) {
@@ -203,7 +205,7 @@ function inspectPartitions(bytes) {
     [1, 2, 0x9000, 0x5000], // NVS
     [1, 0, otaAddress, 0x2000], // OTA selection records
     [0, 0x10, USB_FLASH_LAYOUT[3].address, slotSize],
-    [0, 0x11, legacy ? 0x150000 : 0x200000, slotSize],
+    [0, 0x11, legacy ? LEGACY_OTA1_ADDRESS : OTA1_ADDRESS, slotSize],
     [1, 3, 0x3f0000, 0x10000], // core dump
   ];
   if (legacy) layout.push([1, 0x82, 0x290000, 0x160000]); // SPIFFS
@@ -215,7 +217,20 @@ function inspectPartitions(bytes) {
   return { otaAddress, apps: [app0, app1] };
 }
 
-function otaSequence(bytes) {
+export async function inspectUsbDevicePartitions(read, productName) {
+  const table = await read(USB_FLASH_LAYOUT[1].address, PARTITION_TABLE_SIZE);
+  if (!isErased(table)) return inspectPartitions(table, productName);
+
+  // An interrupted erase can leave an application even when the partition table is gone.
+  for (const address of [USB_FLASH_LAYOUT[0].address, USB_FLASH_LAYOUT[3].address, LEGACY_OTA1_ADDRESS, OTA1_ADDRESS]) {
+    if (!isErased(await read(address, APP_PREFIX_SIZE))) {
+      throw new Error(`無法辨識 ${productName} 的 Flash 分區表，裝置仍有韌體資料。`);
+    }
+  }
+  return null;
+}
+
+export function otaSequence(bytes) {
   const record = view(bytes);
   const sequence = record.getUint32(0, true);
   const state = record.getUint32(24, true);
@@ -257,6 +272,14 @@ function inspectInstalledApp(bytes, slotSize) {
   return { version, target: BPX_PRO_TARGET };
 }
 
+async function verifyProUsbDevice(read) {
+  const layout = await inspectUsbDevicePartitions(read, 'BPX PRO');
+  for (const { address, size } of layout?.apps ?? []) {
+    const bytes = await read(address, APP_PREFIX_SIZE);
+    if (!isErased(bytes)) inspectInstalledApp(bytes, size);
+  }
+}
+
 async function readInstalledFirmware(loader, transport) {
   loader.FLASH_READ_TIMEOUT = METADATA_READ_TIMEOUT; // The bundled default is for bulk reads.
   const read = (address, size) => readFlashMetadata(loader, transport, address, size);
@@ -291,7 +314,9 @@ function validateImages(images) {
   }
 }
 
-async function writeImages(loader, transport, images, { onStage = () => {}, onProgress = () => {} } = {}) {
+async function writeImages(loader, transport, images, {
+  onStage = () => {}, onProgress = () => {}, flashSettings = USB_FLASH_SETTINGS, eraseAll = false,
+} = {}) {
   let size = 0;
   const offsets = images.map(({ data }) => {
     const start = size;
@@ -301,9 +326,9 @@ async function writeImages(loader, transport, images, { onStage = () => {}, onPr
 
   onStage('writing');
   await loader.writeFlash({
-    ...USB_FLASH_SETTINGS,
+    ...flashSettings,
     fileArray: images,
-    eraseAll: false,
+    eraseAll,
     compress: true,
     calculateMD5Hash: image => hex(md5(image)),
     reportProgress(index, written, total) {
@@ -360,9 +385,10 @@ export async function connectUsbDevice(port, { loadTools = loadEsptool, onStage 
 
 export async function flashUsbFirmware(port, images, {
   loadTools = loadEsptool, onStage = () => {}, onProgress = () => {}, checkDevice, beginWrite, signal,
+  validate = validateImages, flashSettings = USB_FLASH_SETTINGS, eraseAll = false,
 } = {}) {
   const prepareImages = typeof images === 'function';
-  if (!prepareImages) validateImages(images);
+  if (!prepareImages) validate(images);
   const { loader, transport } = await createLoader(port, loadTools);
   let ready = false;
   let writing = false;
@@ -372,17 +398,21 @@ export async function flashUsbFirmware(port, images, {
     await enterDownloadMode(loader, onStage);
     ready = true;
     signal?.throwIfAborted();
-    if (checkDevice) await checkDevice(loader);
+    if (checkDevice) {
+      onStage('checking');
+      loader.FLASH_READ_TIMEOUT = METADATA_READ_TIMEOUT;
+      await checkDevice(loader, (address, size) => readFlashMetadata(loader, transport, address, size));
+    }
     if (prepareImages) {
       onStage('preparing');
       images = await images();
-      validateImages(images);
+      validate(images);
     }
     signal?.throwIfAborted();
     if (beginWrite) await beginWrite();
     transport.connectionSignal = undefined;
     writing = true;
-    return await writeImages(loader, transport, images, { onStage, onProgress });
+    return await writeImages(loader, transport, images, { onStage, onProgress, flashSettings, eraseAll });
   } finally {
     transport.connectionSignal = undefined;
     if (ready && !writing && signal?.aborted && signal.reason?.name !== 'NetworkError') {
@@ -430,10 +460,16 @@ export async function installUsbFirmware({
       flashUsbFirmware(port, async () => (await runUntilAbort(() => release, attempt)).images, {
         loadTools: () => tools,
         signal: attempt,
-        async checkDevice(loader) {
+        async checkDevice(loader, read) {
           const mac = await loader.chip.readMac?.(loader);
           if (deviceMac && deviceMac !== mac) throw new Error('請重新接上原本要燒錄的 BPX PRO。');
           deviceMac = mac;
+          try {
+            await verifyProUsbDevice(read);
+          } catch (error) {
+            if (!attempt.aborted) installation.abort(error);
+            throw error;
+          }
         },
         beginWrite,
         onStage,

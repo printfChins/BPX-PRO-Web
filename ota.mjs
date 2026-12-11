@@ -8,6 +8,7 @@ const CONTROL = 'c7570011-9040-4c7b-87b1-086ef858ace7';
 const DATA = 'c7570012-9040-4c7b-87b1-086ef858ace7';
 const STATUS = 'c7570013-9040-4c7b-87b1-086ef858ace7';
 const TARGET = 'c7570014-9040-4c7b-87b1-086ef858ace7';
+export { TARGET as OTA_TARGET_CHARACTERISTIC };
 const VERSION = 'c7570015-9040-4c7b-87b1-086ef858ace7';
 const PROJECT = 'BRD_BPX_PRO_IDF';
 const IMAGE_TAG_OFFSET = 288;
@@ -23,7 +24,7 @@ const resultMessages = [
   '', '裝置拒絕了封包長度。', '裝置忙碌，請停止量測並等候設定或紀錄儲存完成。',
   '電量不足，請先充電至 20% 以上。', '韌體大小超出裝置的可用更新空間。',
   '更新工作已中斷，請重新開始。', '裝置回報的傳輸位移不一致，請重新開始。',
-  '裝置拒絕了韌體映像，請確認檔案適用於 BPX PRO。', 'Flash 寫入失敗。', '裝置驗證失敗，請確認韌體檔案。',
+  '裝置拒絕了韌體映像，請確認檔案適用於目前的裝置。', 'Flash 寫入失敗。', '裝置驗證失敗，請確認韌體檔案。',
   '裝置等待韌體資料逾時，請重新開始。', '裝置不支援這個更新命令。',
 ];
 
@@ -78,6 +79,11 @@ async function readFirmwareVersion(service) {
   return new TextDecoder().decode(await characteristic.readValue()).trim();
 }
 
+async function readProIdentity({ service }) {
+  const target = await readDeviceTarget(service);
+  return { target, version: await readFirmwareVersion(service) };
+}
+
 function decodeStatus(value) {
   if (value?.byteLength !== 20 || value.getUint8(19) !== 1) return null;
   const phase = value.getUint8(3);
@@ -120,28 +126,33 @@ export class OtaClient {
   #status;
   #target;
   #firmwareVersion;
+  #inspectImage;
+  #windowPackets;
   #id = crypto.getRandomValues(new Uint8Array(1))[0];
 
-  constructor(device, control, data, status, target, firmwareVersion) {
+  constructor(device, control, data, status, target, firmwareVersion, inspectImage = inspectFirmware, windowPackets = WINDOW_PACKETS) {
     this.#device = device;
     this.#control = control;
     this.#data = data;
     this.#status = status;
     this.#target = target;
     this.#firmwareVersion = firmwareVersion;
+    this.#inspectImage = inspectImage;
+    this.#windowPackets = windowPackets;
   }
 
-  static async connect(device) {
+  static async connect(device, {
+    readIdentity = readProIdentity, inspectImage = inspectFirmware, windowPackets = WINDOW_PACKETS,
+  } = {}) {
     const gatt = await device.gatt.connect();
     try {
       const service = await gatt.getPrimaryService(OTA_SERVICE);
-      const target = await readDeviceTarget(service);
-      const firmwareVersion = await readFirmwareVersion(service);
+      const { target, version } = await readIdentity({ device, gatt, service });
       const control = await service.getCharacteristic(CONTROL);
       const data = await service.getCharacteristic(DATA);
       const status = await service.getCharacteristic(STATUS);
       await status.startNotifications();
-      return new OtaClient(device, control, data, status, target, firmwareVersion);
+      return new OtaClient(device, control, data, status, target, version, inspectImage, windowPackets);
     } catch (error) {
       gatt.disconnect();
       throw error;
@@ -221,7 +232,7 @@ export class OtaClient {
     while (offset < image.length) {
       const size = Math.min(limit, payloadSize(reply));
       let sent = offset;
-      for (let index = 0; index < WINDOW_PACKETS && sent < image.length; index++) {
+      for (let index = 0; index < this.#windowPackets && sent < image.length; index++) {
         signal?.throwIfAborted();
         const end = Math.min(sent + size, image.length);
         const packet = makeData(id, image, sent, end);
@@ -273,7 +284,7 @@ export class OtaClient {
   }
 
   async update(image, { signal, onInfo = () => {}, onProgress = () => {}, onStage = () => {} } = {}) {
-    const { target } = inspectFirmware(image);
+    const { target } = this.#inspectImage(image);
     if (target !== this.#target) throw new Error('韌體與已連線裝置的型號不符。');
     signal?.throwIfAborted();
     const info = await this.info();

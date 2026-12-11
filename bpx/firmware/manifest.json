@@ -1,0 +1,70 @@
+{
+  "target": "BRD_BPX_OTA_IMAGE_V1_C3",
+  "files": [
+    {
+      "file": "BRD_BPX_OTA_V1.2.bin",
+      "kind": "ble",
+      "sha256": "4926d59b0447a0ddcf4d85802de470042c9e4d556f1a8dd92ffb821d97b12f64"
+    },
+    {
+      "file": "BRD_BPX_OTA_V1.3.bin",
+      "kind": "ble",
+      "sha256": "a5d1838f607da0232db1390c93caddf2efc3d0caaa76c5a0283d42a12adda374"
+    },
+    {
+      "file": "BRD_BPX_OTA_V1.4.bin",
+      "kind": "ble",
+      "sha256": "713ed75e130efefd887f9e6038197b022b799d91328e2e6bfb1e660f9c0ea1de"
+    },
+    {
+      "file": "BRD_BPX_OTA_V1.4.2.bin",
+      "kind": "ble",
+      "sha256": "a7bd67e965892392254d6c6fcb030fcf765d26ec7f3283ad3b873f8ee4b7c80f"
+    },
+    {
+      "file": "BRD_BPX_OTA_V1.4.4.bin",
+      "kind": "ble",
+      "sha256": "d7e6d445fde2b6413cf4b3a256bea43dade1a9e2449654371e102f98005da6ff"
+    },
+    {
+      "file": "BRD_BPX_OTA_V1.5.1.bin",
+      "kind": "ble",
+      "sha256": "1df0505cef5f687e10c1d4262439ee526574fd1d163ff5586f0251fc5226f8a0"
+    },
+    {
+      "file": "BRD_BPX_OTA_V1.5.2.bin",
+      "kind": "ble",
+      "sha256": "664863e77116d53d4e0a7a119df7e3bff88dae88eba4378a76268b78da3c8570"
+    },
+    {
+      "file": "BRD_BPX_USB_V1.2.bin",
+      "kind": "usb",
+      "sha256": "9fa43f16e5a5284052af6c9a103cfc46884a0a40316f5a3a4a0c4667a55015bb"
+    },
+    {
+      "file": "BRD_BPX_USB_V1.4.bin",
+      "kind": "usb",
+      "sha256": "d82749db1e553375a7dcb09f46c250a0f4d6bc72403e5913658477c38723ced3"
+    },
+    {
+      "file": "BRD_BPX_USB_V1.4.2.bin",
+      "kind": "usb",
+      "sha256": "2d9a8e6dc238832729d720568b30fea7ab90737e5f8fec076573cfafd6dd9df3"
+    },
+    {
+      "file": "BRD_BPX_USB_V1.4.4.bin",
+      "kind": "usb",
+      "sha256": "9a80909222b8d89aa6d067aa92e60a73b1509a656ff42d81fc4009b283b5e13c"
+    },
+    {
+      "file": "BRD_BPX_USB_V1.5.1.bin",
+      "kind": "usb",
+      "sha256": "24dc15074990460de050b40edc0428fd21e44ea345c29366ffff7bfd2724045f"
+    },
+    {
+      "file": "BRD_BPX_USB_V1.5.2.bin",
+      "kind": "usb",
+      "sha256": "346016b54624576b6670d5ffa6ae1ab76b803ea16c2c0e93d2b4a9fd3abdbedb"
+    }
+  ]
+}
