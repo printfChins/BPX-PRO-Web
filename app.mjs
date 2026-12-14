@@ -1,7 +1,8 @@
 import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs';
 import {
-  connectUsbDevice, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported,
-} from './usb.mjs?v=20261214-force-flash';
+  connectUsbDevice, eraseUsbFirmware, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort,
+  USB_SERIAL_JTAG_NAME, usbSupported,
+} from './usb.mjs?v=20261214-usb-erase';
 import { connectUsbConfiguration } from './usb-settings.mjs';
 import { firmwareUpdateState, loadReleaseApplication } from './release.mjs';
 import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs';
@@ -17,7 +18,8 @@ const ui = Object.fromEntries([
   'settings-status', 'settings-save', 'settings-fields',
   'device-picker', 'device-workspace', 'hub-views', 'back-to-connect', 'retry-usb', 'inspect-usb-firmware',
   'preview-scene', 'palette-download', 'palette-upload', 'palette-import',
-  'flash-firmware', 'cancel-flash', 'flash-progress', 'flash-progress-region', 'flash-status',
+  'flash-firmware', 'erase-firmware', 'erase-confirmation', 'confirm-erase', 'cancel-flash',
+  'flash-progress', 'flash-progress-region', 'flash-status',
 ].map(id => [id, document.getElementById(id)]));
 const bluetoothReady = isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const usbReady = isSecureContext && usbSupported();
@@ -123,9 +125,12 @@ function render() {
   ui['connect-usb'].disabled = !usbReady || connected || Boolean(busy);
   ui['connect-ble'].dataset.working = String(connecting && current?.kind === 'ble');
   ui['connect-usb'].dataset.working = String(connecting && current?.kind === 'usb');
+  const flashing = busy?.kind === 'flashing';
   ui['flash-firmware'].disabled = !usbReady || Boolean(busy);
-  ui['flash-firmware'].dataset.working = String(busy?.kind === 'flashing');
-  ui['cancel-flash'].hidden = busy?.kind !== 'flashing' ||
+  ui['flash-firmware'].dataset.working = String(flashing && !busy.eraseOnly);
+  ui['erase-firmware'].disabled = ui['flash-firmware'].disabled;
+  ui['erase-firmware'].dataset.working = String(flashing && busy.eraseOnly);
+  ui['cancel-flash'].hidden = !flashing ||
     ['permission', 'writing', 'restarting'].includes(busy.stage);
   ui['cancel-flash'].disabled = Boolean(busy?.flashAbort?.signal.aborted);
   ui['back-to-connect'].hidden = !inWorkspace;
@@ -385,34 +390,38 @@ async function connect(kind, { usbPort, inspectFirmware = false } = {}) {
   }
 }
 
-async function installFirmware() {
+async function runFirmwareOperation(eraseOnly = false) {
   if (!usbReady || busy) return;
+  const action = eraseOnly ? '擦除' : '燒錄';
+  const run = eraseOnly ? eraseUsbFirmware : installUsbFirmware;
   const flashAbort = new AbortController();
-  const operation = { kind: 'flashing', stage: 'searching', flashAbort };
+  const operation = { kind: 'flashing', stage: 'searching', flashAbort, eraseOnly };
   busy = operation;
   const progress = ui['flash-progress'];
   const progressRegion = ui['flash-progress-region'];
   progress.value = 0;
+  progress.setAttribute('aria-label', `${action}進度`);
   progressRegion.hidden = true;
   message('notice', '');
   message('flash-status', `正在尋找 ${USB_SERIAL_JTAG_NAME}…`);
   render();
 
   try {
-    const result = await installUsbFirmware({
+    const result = await run({
       signal: flashAbort.signal,
       onStage(stage) {
         operation.stage = stage;
         const descriptions = {
           permission: `請在瀏覽器清單選擇 ${USB_SERIAL_JTAG_NAME} 並允許存取。`,
           connecting: '已找到裝置，正在進入下載模式…',
-          checking: '正在確認裝置型號與工廠 QC 狀態…',
+          checking: eraseOnly ? '正在讀取工廠 QC 狀態…' : '正在確認裝置型號與工廠 QC 狀態…',
           waiting: 'USB 已斷線，正在等待裝置重新連線…',
-          preparing: '正在下載並校驗韌體…',
-          writing: '正在擦除 Flash 並燒錄韌體…',
-          restarting: '韌體已校驗，正在重新啟動裝置…',
+          preparing: eraseOnly ? '正在準備擦除 Flash…' : '正在下載並校驗韌體…',
+          writing: eraseOnly ? '正在擦除整顆 Flash…' : '正在擦除 Flash 並燒錄韌體…',
+          restarting: eraseOnly ? '擦除完成，正在結束下載模式…' : '韌體已校驗，正在重新啟動裝置…',
         };
         if (stage === 'writing') {
+          if (eraseOnly) progress.removeAttribute('value');
           progressRegion.hidden = false;
           window.addEventListener('beforeunload', preventExit);
         }
@@ -423,21 +432,22 @@ async function installFirmware() {
         const percent = Math.min(99, Math.floor(written * 100 / total));
         if (progress.value === percent) return;
         progress.value = percent;
-        message('flash-status', `正在寫入韌體… ${percent}%`);
+        message('flash-status', `${eraseOnly ? '正在寫回工廠 QC' : '正在寫入韌體'}… ${percent}%`);
       },
     });
     progress.value = 100;
     const qc = result.qcPreserved ? ' 已保留完成的工廠 QC。' : '';
     const restart = result.restarted ? '' : ' 請重新啟動裝置。';
-    message('flash-status', `已燒入 ${result.version}。${qc}${restart}`, 'success');
+    message('flash-status', eraseOnly ? `已擦除裝置韌體。${qc} 請用「燒入韌體」重灌。` :
+      `已燒入 ${result.version}。${qc}${restart}`, 'success');
   } catch (error) {
     progressRegion.hidden = true;
     if (flashAbort.signal.aborted || (error.name === 'NotFoundError' && operation.stage === 'permission')) {
-      message('flash-status', '已取消燒錄。');
+      message('flash-status', `已取消${action}。`);
     } else {
-      const detail = error.name === 'TimeoutError' ? '載入韌體逾時，請確認網路連線後重試。' : error.message;
+      const detail = !eraseOnly && error.name === 'TimeoutError' ? '載入韌體逾時，請確認網路連線後重試。' : error.message;
       const retry = operation.stage === 'writing' ? ' 請接回同一台裝置，並使用同一個瀏覽器重試。' : '';
-      message('flash-status', `燒錄失敗。 ${detail}${retry}`, 'error');
+      message('flash-status', `${action}失敗。 ${detail}${retry}`, 'error');
     }
   } finally {
     busy = undefined;
@@ -563,7 +573,12 @@ for (const { id, label } of TFT_PREVIEW_FRAMES) ui['preview-scene'].add(new Opti
 ui['preview-scene'].addEventListener('change', () => palette.setMode(ui['preview-scene'].value));
 ui['connect-ble'].addEventListener('click', () => connect('ble'));
 ui['connect-usb'].addEventListener('click', () => connect('usb'));
-ui['flash-firmware'].addEventListener('click', installFirmware);
+ui['flash-firmware'].addEventListener('click', () => runFirmwareOperation());
+ui['erase-firmware'].addEventListener('click', () => ui['erase-confirmation'].showModal());
+ui['confirm-erase'].addEventListener('click', () => {
+  ui['erase-confirmation'].close();
+  void runFirmwareOperation(true);
+});
 ui['cancel-flash'].addEventListener('click', () => {
   if (busy?.kind !== 'flashing' || ui['cancel-flash'].hidden) return;
   busy.flashAbort.abort();

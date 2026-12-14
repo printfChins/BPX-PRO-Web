@@ -237,6 +237,11 @@ button, input { font: inherit; }
 .launcher-flash { display: grid; }
 .launcher-flash .actions { margin-top: 0.35rem; }
 .launcher-flash .status-line:empty { margin-top: 0; }
+#erase-firmware { margin-top: 8px; }
+
+.erase-dialog { width: min(27rem, calc(100% - 2rem)); color: var(--text); }
+.erase-dialog h2 { font-size: 1.15rem; }
+.erase-dialog::backdrop { background: rgb(0 0 0 / 66%); }
 
 .help-card { margin-top: 1rem; border-top: 1px solid var(--stroke); color: var(--muted); }
 .help-card details + details { border-top: 1px solid var(--stroke); }
