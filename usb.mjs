@@ -1,3 +1,5 @@
+import { crc32 } from './crc32.mjs';
+import { createQcNvsPage, isCompletedQc, readCompletedQc } from './factory-qc.mjs';
 import { md5 } from './md5.mjs';
 import { BPX_PRO_TARGET, inspectFirmware, SLOT_SIZE } from './ota.mjs';
 import { ESPRESSIF_VID, USB_SERIAL_JTAG_PID, withUsbSerialJtagPort } from './usb-serial.mjs?v=20261210-usb-flash';
@@ -22,6 +24,8 @@ const OTA_RECORD_SIZE = 32;
 const APP_PREFIX_SIZE = 320;
 const APP_DESCRIPTOR_OFFSET = 32;
 const APP_DESCRIPTOR_SIZE = 256;
+const NVS_ADDRESS = 0x9000;
+const NVS_SIZE = 0x5000;
 const LEGACY_OTA1_ADDRESS = 0x150000;
 const OTA1_ADDRESS = 0x200000;
 const METADATA_READ_TIMEOUT = 3000;
@@ -202,7 +206,7 @@ export function inspectPartitions(bytes, productName = 'BPX PRO') {
   const slotSize = legacy ? 0x140000 : SLOT_SIZE;
   const otaAddress = USB_FLASH_LAYOUT[2].address;
   const layout = [
-    [1, 2, 0x9000, 0x5000], // NVS
+    [1, 2, NVS_ADDRESS, NVS_SIZE], // NVS
     [1, 0, otaAddress, 0x2000], // OTA selection records
     [0, 0x10, USB_FLASH_LAYOUT[3].address, slotSize],
     [0, 0x11, legacy ? LEGACY_OTA1_ADDRESS : OTA1_ADDRESS, slotSize],
@@ -236,47 +240,58 @@ export function otaSequence(bytes) {
   const state = record.getUint32(24, true);
   if (sequence === 0xffffffff || state === 3 || state === 4) return null;
 
-  // esp_rom_crc32_le(UINT32_MAX, ota_seq, 4) complements the seed and result.
-  let crc = 0;
-  for (const byte of bytes.subarray(0, 4)) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-  }
-  return (~crc >>> 0) === record.getUint32(28, true) ? sequence : null;
+  return crc32(bytes.subarray(0, 4), 0xffffffff) === record.getUint32(28, true) ? sequence : null;
 }
 
-function inspectInstalledApp(bytes, slotSize) {
+const decoder = new TextDecoder();
+function descriptorField(bytes, offset) {
+  const value = bytes.subarray(offset, offset + 32);
+  const end = value.indexOf(0);
+  return end >= 0 ? decoder.decode(value.subarray(0, end)) : '';
+}
+
+function verifyInstalledAppTarget(bytes, slotSize, allowDamaged = false) {
   const application = view(bytes);
   const segmentSize = application.getUint32(28, true);
   if (bytes[0] !== 0xe9 || bytes[1] < 1 || bytes[1] > 16 || application.getUint16(12, true) !== 5 ||
       segmentSize < APP_DESCRIPTOR_SIZE || segmentSize > slotSize - APP_DESCRIPTOR_OFFSET ||
       application.getUint32(APP_DESCRIPTOR_OFFSET, true) !== 0xabcd5432) {
+    if (allowDamaged) return;
     throw new Error('無法讀取 BPX PRO 的應用程式標頭。');
   }
-  const decoder = new TextDecoder();
-  const field = (offset, length = 32) => {
-    const value = bytes.subarray(offset, offset + length);
-    const end = value.indexOf(0);
-    return end >= 0 ? decoder.decode(value.subarray(0, end)) : '';
-  };
   const markerOffset = APP_DESCRIPTOR_OFFSET + APP_DESCRIPTOR_SIZE;
   const markerBytes = bytes.subarray(markerOffset);
   const markerEnd = markerBytes.indexOf(0);
   const marker = decoder.decode(markerEnd < 0 ? markerBytes : markerBytes.subarray(0, markerEnd));
   const explicitBoard = marker.startsWith('BRD_BPX_') && marker !== 'BRD_BPX_OTA_IMAGE_V1_C3';
-  if (field(80) !== 'BRD_BPX_PRO_IDF' || (explicitBoard && marker !== BPX_PRO_TARGET)) {
+  if (descriptorField(bytes, 80) !== 'BRD_BPX_PRO_IDF' || (explicitBoard && marker !== BPX_PRO_TARGET)) {
     throw new Error('裝置上的韌體與 BPX PRO 型號不相容。');
   }
-  const version = field(48).trim();
+}
+
+function inspectInstalledApp(bytes, slotSize) {
+  verifyInstalledAppTarget(bytes, slotSize);
+  const version = descriptorField(bytes, 48).trim();
   if (!/^[\x20-\x7e]+$/.test(version)) throw new Error('無法辨識 BPX PRO 的韌體版本。');
   return { version, target: BPX_PRO_TARGET };
 }
 
-async function verifyProUsbDevice(read) {
-  const layout = await inspectUsbDevicePartitions(read, 'BPX PRO');
-  for (const { address, size } of layout?.apps ?? []) {
+async function verifyProUsbDevice(read, recovering) {
+  let apps;
+  if (recovering) {
+    const table = await read(USB_FLASH_LAYOUT[1].address, PARTITION_TABLE_SIZE);
+    try {
+      ({ apps } = inspectPartitions(table));
+    } catch {
+      // The previous attempt may have erased the table before the USB connection was lost.
+      apps = [USB_FLASH_LAYOUT[3].address, LEGACY_OTA1_ADDRESS, OTA1_ADDRESS].map(address => ({ address, size: SLOT_SIZE }));
+    }
+  } else {
+    apps = (await inspectUsbDevicePartitions(read, 'BPX PRO'))?.apps ?? [];
+  }
+  for (const { address, size } of apps) {
     const bytes = await read(address, APP_PREFIX_SIZE);
-    if (!isErased(bytes)) inspectInstalledApp(bytes, size);
+    if (!isErased(bytes)) verifyInstalledAppTarget(bytes, size, recovering);
   }
 }
 
@@ -410,6 +425,7 @@ export async function flashUsbFirmware(port, images, {
     }
     signal?.throwIfAborted();
     if (beginWrite) await beginWrite();
+    signal?.throwIfAborted();
     transport.connectionSignal = undefined;
     writing = true;
     return await writeImages(loader, transport, images, { onStage, onProgress, flashSettings, eraseAll });
@@ -438,9 +454,29 @@ async function runUntilAbort(operation, signal) {
   }
 }
 
+function browserQcStorage() {
+  try { return globalThis.window?.localStorage; }
+  catch { return null; }
+}
+
+const pendingErase = 'pending';
+
+function readFlashRecovery(storage, key) {
+  const saved = key && storage?.getItem(key);
+  if (!saved) return null;
+  if (saved === pendingErase) return { qc: null };
+  try {
+    const record = Uint8Array.from(atob(saved), char => char.charCodeAt(0));
+    if (isCompletedQc(record)) return { qc: record };
+  } catch {
+    // Invalid base64 is handled like an invalid QC record.
+  }
+  throw new Error('瀏覽器中的工廠 QC 備份無法校驗。');
+}
+
 export async function installUsbFirmware({
   environment = globalThis.navigator, fetchFile = fetch, loadTools = loadEsptool,
-  onStage = () => {}, onProgress, signal,
+  onStage = () => {}, onProgress, signal, qcStorage = browserQcStorage(),
 } = {}) {
   const installation = new AbortController();
   const active = signal ? AbortSignal.any([signal, installation.signal]) : installation.signal;
@@ -455,27 +491,55 @@ export async function installUsbFirmware({
   void tools.catch(error => installation.abort(error));
 
   let deviceMac;
+  let backupKey;
+  let qcRecord;
   try {
     const result = await withUsbSerialJtagPort((port, attempt, beginWrite) =>
-      flashUsbFirmware(port, async () => (await runUntilAbort(() => release, attempt)).images, {
+      flashUsbFirmware(port, async () => {
+        const { images } = await runUntilAbort(() => release, attempt);
+        if (!qcRecord) return images;
+        inspectPartitions(images[1].data);
+        return [{ address: NVS_ADDRESS, data: createQcNvsPage(qcRecord) }, ...images];
+      }, {
         loadTools: () => tools,
         signal: attempt,
+        eraseAll: true,
+        validate: images => validateImages(qcRecord ? images.slice(1) : images),
         async checkDevice(loader, read) {
           const mac = await loader.chip.readMac?.(loader);
           if (deviceMac && deviceMac !== mac) throw new Error('請重新接上原本要燒錄的 BPX PRO。');
           deviceMac = mac;
           try {
-            await verifyProUsbDevice(read);
+            backupKey = mac && `bpx-pro-flash:${mac}`;
+            const recovery = readFlashRecovery(qcStorage, backupKey);
+            await verifyProUsbDevice(read, Boolean(recovery));
+            qcRecord = readCompletedQc(await read(NVS_ADDRESS, NVS_SIZE)) ?? recovery?.qc;
           } catch (error) {
             if (!attempt.aborted) installation.abort(error);
             throw error;
           }
         },
-        beginWrite,
+        async beginWrite() {
+          await beginWrite();
+          // Keep a retry record even when there is no QC to restore. A partial erase can remove the model metadata.
+          if (!qcRecord && (!qcStorage || !backupKey)) return;
+          try {
+            if (!qcStorage || !backupKey) throw new Error('無法使用裝置識別碼或瀏覽器儲存空間。');
+            qcStorage.setItem(backupKey, qcRecord ? btoa(String.fromCharCode(...qcRecord)) : pendingErase);
+          } catch (error) {
+            if (!qcRecord) return;
+            installation.abort(new Error('無法備份已完成的工廠 QC，請允許網站使用瀏覽器儲存空間後重試。', { cause: error }));
+            throw installation.signal.reason;
+          }
+        },
         onStage,
         onProgress,
       }), { environment, signal: active, onStage });
-    return { ...result, version: (await release).version };
+    if (qcStorage && backupKey) {
+      try { qcStorage.removeItem(backupKey); }
+      catch { /* The flash write has already been verified. */ }
+    }
+    return { ...result, version: (await release).version, qcPreserved: Boolean(qcRecord) };
   } finally {
     installation.abort();
   }

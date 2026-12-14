@@ -1,7 +1,7 @@
 import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs';
 import {
   connectUsbDevice, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported,
-} from './usb.mjs?v=20261211-board-check';
+} from './usb.mjs?v=20261214-force-flash';
 import { connectUsbConfiguration } from './usb-settings.mjs';
 import { firmwareUpdateState, loadReleaseApplication } from './release.mjs';
 import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs';
@@ -406,10 +406,10 @@ async function installFirmware() {
         const descriptions = {
           permission: `請在瀏覽器清單選擇 ${USB_SERIAL_JTAG_NAME} 並允許存取。`,
           connecting: '已找到裝置，正在進入下載模式…',
-          checking: '正在確認裝置型號…',
+          checking: '正在確認裝置型號與工廠 QC 狀態…',
           waiting: 'USB 已斷線，正在等待裝置重新連線…',
           preparing: '正在下載並校驗韌體…',
-          writing: '正在寫入韌體…',
+          writing: '正在擦除 Flash 並燒錄韌體…',
           restarting: '韌體已校驗，正在重新啟動裝置…',
         };
         if (stage === 'writing') {
@@ -427,15 +427,17 @@ async function installFirmware() {
       },
     });
     progress.value = 100;
+    const qc = result.qcPreserved ? ' 已保留完成的工廠 QC。' : '';
     const restart = result.restarted ? '' : ' 請重新啟動裝置。';
-    message('flash-status', `已燒入 ${result.version}。${restart}`, 'success');
+    message('flash-status', `已燒入 ${result.version}。${qc}${restart}`, 'success');
   } catch (error) {
     progressRegion.hidden = true;
     if (flashAbort.signal.aborted || (error.name === 'NotFoundError' && operation.stage === 'permission')) {
       message('flash-status', '已取消燒錄。');
     } else {
       const detail = error.name === 'TimeoutError' ? '載入韌體逾時，請確認網路連線後重試。' : error.message;
-      message('flash-status', `燒錄失敗。 ${detail}`, 'error');
+      const retry = operation.stage === 'writing' ? ' 請接回同一台裝置，並使用同一個瀏覽器重試。' : '';
+      message('flash-status', `燒錄失敗。 ${detail}${retry}`, 'error');
     }
   } finally {
     busy = undefined;
