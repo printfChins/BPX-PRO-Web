@@ -332,28 +332,25 @@ function validateImages(images) {
 async function writeImages(loader, transport, images, {
   onStage = () => {}, onProgress = () => {}, flashSettings = USB_FLASH_SETTINGS, eraseAll = false,
 } = {}) {
+  let size = 0;
+  const offsets = images.map(({ data }) => {
+    const start = size;
+    size += data.length;
+    return start;
+  });
+
   onStage('writing');
-  if (eraseAll && images.length === 0) {
-    await loader.eraseFlash();
-  } else {
-    let size = 0;
-    const offsets = images.map(({ data }) => {
-      const start = size;
-      size += data.length;
-      return start;
-    });
-    await loader.writeFlash({
-      ...flashSettings,
-      fileArray: images,
-      eraseAll,
-      compress: true,
-      calculateMD5Hash: image => hex(md5(image)),
-      reportProgress(index, written, total) {
-        const bytes = Math.floor(images[index].data.length * written / total);
-        onProgress(offsets[index] + bytes, size);
-      },
-    });
-  }
+  await loader.writeFlash({
+    ...flashSettings,
+    fileArray: images,
+    eraseAll,
+    compress: true,
+    calculateMD5Hash: image => hex(md5(image)),
+    reportProgress(index, written, total) {
+      const bytes = Math.floor(images[index].data.length * written / total);
+      onProgress(offsets[index] + bytes, size);
+    },
+  });
 
   onStage('restarting');
   return { restarted: await restartUsbDevice(loader, transport) };
@@ -477,31 +474,20 @@ function readFlashRecovery(storage, key) {
   throw new Error('瀏覽器中的工廠 QC 備份無法校驗。');
 }
 
-export function installUsbFirmware(options) {
-  return runUsbFirmwareOperation(options);
-}
-
-export function eraseUsbFirmware(options) {
-  return runUsbFirmwareOperation(options, true);
-}
-
-async function runUsbFirmwareOperation({
+export async function installUsbFirmware({
   environment = globalThis.navigator, fetchFile = fetch, loadTools = loadEsptool,
   onStage = () => {}, onProgress, signal, qcStorage = browserQcStorage(),
-} = {}, eraseOnly = false) {
+} = {}) {
   const installation = new AbortController();
   const active = signal ? AbortSignal.any([signal, installation.signal]) : installation.signal;
-  let release;
-  if (!eraseOnly) {
-    const fetchSignal = AbortSignal.any([active, AbortSignal.timeout(60000)]);
-    // Prepare the release alongside USB discovery so downloads never delay entering the bootloader.
-    release = loadUsbManifest(fetchFile, fetchSignal).then(async manifest => ({
-      version: manifest.version,
-      images: await loadUsbImages(manifest, fetchFile, fetchSignal),
-    }));
-    void release.catch(error => installation.abort(error));
-  }
+  const fetchSignal = AbortSignal.any([active, AbortSignal.timeout(60000)]);
+  // Prepare the release alongside USB discovery so downloads never delay entering the bootloader.
+  const release = loadUsbManifest(fetchFile, fetchSignal).then(async manifest => ({
+    version: manifest.version,
+    images: await loadUsbImages(manifest, fetchFile, fetchSignal),
+  }));
   const tools = Promise.resolve().then(loadTools);
+  void release.catch(error => installation.abort(error));
   void tools.catch(error => installation.abort(error));
 
   let deviceMac;
@@ -510,17 +496,15 @@ async function runUsbFirmwareOperation({
   try {
     const result = await withUsbSerialJtagPort((port, attempt, beginWrite) =>
       flashUsbFirmware(port, async () => {
-        const images = release ? (await runUntilAbort(() => release, attempt)).images : [];
+        const { images } = await runUntilAbort(() => release, attempt);
         if (!qcRecord) return images;
-        if (release) inspectPartitions(images[1].data);
+        inspectPartitions(images[1].data);
         return [{ address: NVS_ADDRESS, data: createQcNvsPage(qcRecord) }, ...images];
       }, {
         loadTools: () => tools,
         signal: attempt,
         eraseAll: true,
-        validate(images) {
-          if (release) validateImages(qcRecord ? images.slice(1) : images);
-        },
+        validate: images => validateImages(qcRecord ? images.slice(1) : images),
         async checkDevice(loader, read) {
           const mac = await loader.chip.readMac?.(loader);
           if (deviceMac && deviceMac !== mac) throw new Error('請重新接上原本要燒錄的 BPX PRO。');
@@ -528,7 +512,7 @@ async function runUsbFirmwareOperation({
           try {
             backupKey = mac && `bpx-pro-flash:${mac}`;
             const recovery = readFlashRecovery(qcStorage, backupKey);
-            if (!eraseOnly) await verifyProUsbDevice(read, Boolean(recovery));
+            await verifyProUsbDevice(read, Boolean(recovery));
             qcRecord = readCompletedQc(await read(NVS_ADDRESS, NVS_SIZE)) ?? recovery?.qc;
           } catch (error) {
             if (!attempt.aborted) installation.abort(error);
@@ -538,7 +522,7 @@ async function runUsbFirmwareOperation({
         async beginWrite() {
           await beginWrite();
           // Keep a retry record even when there is no QC to restore. A partial erase can remove the model metadata.
-          if (!qcRecord && (eraseOnly || !qcStorage || !backupKey)) return;
+          if (!qcRecord && (!qcStorage || !backupKey)) return;
           try {
             if (!qcStorage || !backupKey) throw new Error('無法使用裝置識別碼或瀏覽器儲存空間。');
             qcStorage.setItem(backupKey, qcRecord ? btoa(String.fromCharCode(...qcRecord)) : pendingErase);
@@ -555,8 +539,7 @@ async function runUsbFirmwareOperation({
       try { qcStorage.removeItem(backupKey); }
       catch { /* The flash write has already been verified. */ }
     }
-    const qcPreserved = Boolean(qcRecord);
-    return release ? { ...result, version: (await release).version, qcPreserved } : { ...result, qcPreserved };
+    return { ...result, version: (await release).version, qcPreserved: Boolean(qcRecord) };
   } finally {
     installation.abort();
   }

@@ -7,9 +7,9 @@
   <meta name="description" content="連線 BPX PRO，檢查韌體更新、預覽 TFT 配色並調整裝置參數。">
   <title>BPX 裝置中心</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css?v=20261214-usb-erase">
+  <link rel="stylesheet" href="./style.css?v=20261211-mobile-product">
   <script type="module" src="./products.mjs?v=20261211-mobile-product"></script>
-  <script type="module" src="./app.mjs?v=20261214-usb-erase"></script>
+  <script type="module" src="./app.mjs?v=20261214-force-flash"></script>
 </head>
 <body>
   <main class="shell">
@@ -111,16 +111,6 @@
               <span class="method-arrow" aria-hidden="true">→</span>
             </button>
             <p class="status-line" id="flash-description">清除整顆 Flash，只保留已完成的工廠 QC。</p>
-            <button class="method-card" id="erase-firmware" type="button" aria-haspopup="dialog" disabled>
-              <span class="method-icon">
-                <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="m7 21-4.3-4.3a2.4 2.4 0 0 1 0-3.4L13.3 2.7a2.4 2.4 0 0 1 3.4 0l4.6 4.6a2.4 2.4 0 0 1 0 3.4L11 21" />
-                  <path d="m5 11 8 8M7 21h14" />
-                </svg>
-              </span>
-              <span class="method-label">擦除韌體</span>
-              <span class="method-arrow" aria-hidden="true">→</span>
-            </button>
             <div class="actions firmware-actions">
               <button class="button secondary" id="cancel-flash" type="button" hidden>取消等待</button>
             </div>
@@ -140,8 +130,7 @@
               <li>在 Android Chrome 上可用 USB-C 資料線，或使用支援 OTG 的轉接器。</li>
               <li>點選「USB 有線」，在瀏覽器清單選取裝置並允許存取。</li>
             </ol>
-            <p>請只接上要操作的裝置。首次燒錄或擦除時，請在瀏覽器清單選擇 USB JTAG/serial debug unit 並允許存取。</p>
-            <p>若 BPX PRO 誤燒成 BPX 或其他型號，先按「擦除韌體」，完成後再用「燒入韌體」重灌。</p>
+            <p>使用「燒入韌體」時，請只接上要燒錄的 BPX PRO。首次使用請在瀏覽器清單選擇 USB JTAG/serial debug unit 並允許存取。</p>
             <p>BPX PRO 開機後可透過 USB 讀取與儲存設定。若顯示「等待裝置開機」，請等 TFT 顯示畫面後重試。舊版韌體可選「檢查舊版韌體」進入下載模式。</p>
             <p>若找不到裝置，可讓 ESP32-C3 進入 BOOT 下載模式後重試韌體更新。</p>
           </div>
@@ -158,17 +147,6 @@
         </details>
       </section>
     </section>
-
-    <dialog class="card erase-dialog" id="erase-confirmation" aria-labelledby="erase-title" aria-describedby="erase-detail">
-      <form method="dialog">
-        <h2 id="erase-title">擦除裝置韌體</h2>
-        <p class="status-line" id="erase-detail">會清除開機程式、韌體、版本與型號資料，只保留已完成的工廠 QC。擦除後需使用「燒入韌體」重灌才能開機。</p>
-        <div class="actions">
-          <button class="button secondary" type="submit" autofocus>取消</button>
-          <button class="button primary" id="confirm-erase" type="button">確認擦除</button>
-        </div>
-      </form>
-    </dialog>
 
     <div class="hub-layout" id="device-workspace" hidden>
       <aside class="device-rail">
