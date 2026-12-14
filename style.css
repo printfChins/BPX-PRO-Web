@@ -283,6 +283,7 @@ kbd {
   border-left: 2px solid currentColor;
   border-radius: 0.35rem;
   background: var(--inset);
+  white-space: pre-line;
 }
 .notice:empty { display: none; }
 

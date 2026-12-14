@@ -7,9 +7,9 @@
   <meta name="description" content="連線 BPX PRO，檢查韌體更新、預覽 TFT 配色並調整裝置參數。">
   <title>BPX 裝置中心</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css?v=20261211-mobile-product">
-  <script type="module" src="./products.mjs?v=20261211-mobile-product"></script>
-  <script type="module" src="./app.mjs?v=20261214-force-flash"></script>
+  <link rel="stylesheet" href="./style.css?v=20261214-connection-notice">
+  <script type="module" src="./products.mjs?v=20261214-connection-notice"></script>
+  <script type="module" src="./app.mjs?v=20261214-connection-notice"></script>
 </head>
 <body>
   <main class="shell">
@@ -81,7 +81,7 @@
             <span class="method-arrow" aria-hidden="true">→</span>
           </button>
           <div class="launcher-flash">
-            <button class="method-card" id="flash-firmware" type="button" aria-describedby="flash-description">
+            <button class="method-card" id="flash-firmware" type="button">
               <span class="method-icon">
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
@@ -110,7 +110,6 @@
               <span class="method-label">燒入韌體</span>
               <span class="method-arrow" aria-hidden="true">→</span>
             </button>
-            <p class="status-line" id="flash-description">清除整顆 Flash，只保留已完成的工廠 QC。</p>
             <div class="actions firmware-actions">
               <button class="button secondary" id="cancel-flash" type="button" hidden>取消等待</button>
             </div>

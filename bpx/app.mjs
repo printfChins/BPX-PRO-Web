@@ -1,3 +1,4 @@
+import { UNSUPPORTED_BROWSER_NOTICE } from '../connection-notice.mjs';
 import { SLOT_SIZE } from '../ota.mjs';
 import { BPX_PARAMETERS, SettingsClient } from '../settings.mjs?v=20261211-bpx-settings';
 import { USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261211-board-check';
@@ -510,6 +511,6 @@ ui['cancel-update'].addEventListener('click', () => { if (!update?.locked) updat
 ui['settings-form'].addEventListener('input', render);
 ui['settings-form'].addEventListener('submit', saveParameters);
 
-if (!usbReady && !bleReady) message('notice', '請使用支援 USB 或藍牙的瀏覽器，並從 HTTPS 或 localhost 開啟。', 'warning');
+if (!usbReady && !bleReady) message('notice', UNSUPPORTED_BROWSER_NOTICE, 'warning');
 if (usbReady) void prepareLatestFirmware();
 else render();

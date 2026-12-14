@@ -1,3 +1,4 @@
+import { UNSUPPORTED_BROWSER_NOTICE } from './connection-notice.mjs';
 import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs';
 import {
   connectUsbDevice, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported,
@@ -630,9 +631,5 @@ ui['palette-import'].addEventListener('change', async () => {
 ui['palette-form'].addEventListener('submit', event => { event.preventDefault(); saveConfiguration('palette'); });
 ui['settings-form'].addEventListener('submit', event => { event.preventDefault(); saveConfiguration('settings'); });
 
-if (!isSecureContext) message('notice', '請使用 HTTPS 或 localhost 開啟裝置中心。', 'warning');
-else if (!bluetoothReady || !usbReady) {
-  const unavailable = [!bluetoothReady && '藍牙', !usbReady && 'USB 有線'].filter(Boolean).join('與');
-  message('notice', `目前的瀏覽器無法使用${unavailable}連線。可使用桌面 Chrome、Edge 或支援 USB 的 Android Chrome。`, 'warning');
-}
+if (!bluetoothReady && !usbReady) message('notice', UNSUPPORTED_BROWSER_NOTICE, 'warning');
 render();
