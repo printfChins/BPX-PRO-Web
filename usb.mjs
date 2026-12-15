@@ -265,7 +265,7 @@ function verifyInstalledAppTarget(bytes, slotSize, allowDamaged = false) {
   const marker = decoder.decode(markerEnd < 0 ? markerBytes : markerBytes.subarray(0, markerEnd));
   const explicitBoard = marker.startsWith('BRD_BPX_') && marker !== 'BRD_BPX_OTA_IMAGE_V1_C3';
   if (descriptorField(bytes, 80) !== 'BRD_BPX_PRO_IDF' || (explicitBoard && marker !== BPX_PRO_TARGET)) {
-    throw new Error('裝置上的韌體與 BPX PRO 型號不相容。');
+    throw new Error('裝置上的韌體無法辨識為 BPX PRO，可能是舊版韌體或其他產品。');
   }
 }
 

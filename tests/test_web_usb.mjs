@@ -749,7 +749,7 @@ test('direct BPX PRO install rejects a BPX application in either OTA slot', { ti
     const board = new EspUsbDevice(deviceFlash({ [slot]: bpxApp }), { allowWrite: true });
     const environment = androidHost(board);
     environment.usb.getDevices = async () => [board];
-    await assert.rejects(usb.installUsbFirmware({ environment, fetchFile: packagedFetch }), /BPX PRO 型號不相容/);
+    await assert.rejects(usb.installUsbFirmware({ environment, fetchFile: packagedFetch }), /無法辨識為 BPX PRO/);
     assert.equal(board.erases, 0);
     assert.equal(board.written.size, 0);
     assert.equal(board.opened, false);
@@ -767,7 +767,7 @@ test('direct BPX PRO install asks before overwriting an unidentified board and w
     environment, fetchFile: packagedFetch, confirmUnverified: reason => { asked.push(reason); return false; },
   }), { name: 'AbortError' });
   assert.equal(asked.length, 1);
-  assert.match(asked[0], /BPX PRO 型號不相容/);
+  assert.match(asked[0], /無法辨識為 BPX PRO/);
   assert.equal(declined.erases, 0);
   assert.equal(declined.written.size, 0);
   assert.equal(declined.opened, false);
