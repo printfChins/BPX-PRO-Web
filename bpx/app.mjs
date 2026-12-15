@@ -1,12 +1,12 @@
 import { UNSUPPORTED_BROWSER_NOTICE } from '../connection-notice.mjs';
 import { SLOT_SIZE } from '../ota.mjs?v=20261215-usb-force';
-import { BPX_PARAMETERS } from '../settings.mjs?v=20261215-bpx-legacy2';
+import { BPX_PARAMETERS } from '../settings.mjs?v=20261216-bpx-trigger';
 import { USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261215-usb-force';
 import {
   compareBpxVersions, findVersion, FULL_IMAGE_SIZE, inspectBpxImage, listBpxFirmware, loadBpxFirmware,
   loadLatestBpxUsbFirmware,
 } from './firmware.mjs?v=20261215-usb-force';
-import { connectBpxBluetooth, flashBpxUsb, requestBpxBluetooth } from './transport.mjs?v=20261215-usb-force';
+import { connectBpxBluetooth, flashBpxUsb, requestBpxBluetooth } from './transport.mjs?v=20261216-bpx-trigger';
 
 const ui = Object.fromEntries([
   'notice', 'device-picker', 'device-workspace', 'device-name', 'connection-status', 'device-transport',
@@ -59,8 +59,12 @@ function makeParameterField(parameter) {
   input.required = true;
   input.disabled = true;
   row.append(title);
+  const choices = [];
   if (parameter.options) {
-    input.append(...parameter.options.map(([value, label]) => new Option(label, String(value))));
+    for (const [value, label, minVersion] of parameter.options) {
+      choices.push({ option: new Option(label, String(value)), value, minVersion });
+    }
+    input.append(...choices.map(choice => choice.option));
     row.append(input);
   } else {
     input.type = 'number';
@@ -77,7 +81,18 @@ function makeParameterField(parameter) {
     row.append(control);
   }
   ui['settings-fields'].append(row);
-  return { row, input };
+  return { row, input, choices };
+}
+
+// Older firmware rejects newer option values, so they stay unavailable unless the device already uses them.
+function syncChoices(current, id, choices) {
+  const version = current?.link?.firmwareVersion;
+  for (const { option, value, minVersion } of choices) {
+    const supported = !minVersion || value === current?.parameters?.get(id) ||
+      Boolean(version && compareBpxVersions(version, minVersion) >= 0);
+    option.disabled = !supported;
+    option.hidden = !supported;
+  }
 }
 
 const parameterFields = new Map(BPX_PARAMETERS.map(parameter => [parameter.id, makeParameterField(parameter)]));
@@ -155,9 +170,10 @@ function render() {
     button.setAttribute('aria-pressed', String(button.dataset.bpxView === session?.view));
     button.disabled = Boolean(update || readingVersion || !connected);
   }
-  for (const [id, { row, input }] of parameterFields) {
+  for (const [id, { row, input, choices }] of parameterFields) {
     row.hidden = !session?.parameters?.has(id) || (id === 2 && parameterFields.get(1).input.value !== '1');
     input.disabled = !canEdit || row.hidden;
+    syncChoices(session, id, choices);
   }
   ui['settings-save'].hidden = !session?.parameters;
   ui['settings-save'].disabled = !canEdit || !ui['settings-form'].checkValidity() || !parameterChanges(session).length;

@@ -292,13 +292,15 @@ async function workspace(t, device) {
   const settings = field('settings');
   settings.dataset.bpxView = 'settings';
   let picks = 0;
+  const options = [];
   const globals = {
     document: {
       createElement: () => new Field(),
       getElementById: field,
       querySelectorAll: selector => selector === '[data-bpx-view]' ? [settings] : [],
     },
-    isSecureContext: true, Option: class {},
+    isSecureContext: true,
+    Option: class { constructor(label, value) { Object.assign(this, { label, value }); options.push(this); } },
     fetch: async () => Response.json({ target: 'BRD_BPX_OTA_IMAGE_V1_C3', files: [] }),
     navigator: { bluetooth: { requestDevice: async () => { picks++; return device; } } },
   };
@@ -316,7 +318,7 @@ async function workspace(t, device) {
     t.mock.timers.tick(ms);
     await new Promise(resolve => setImmediate(resolve));
   };
-  return { field, settings, tick, picks: () => picks };
+  return { field, settings, tick, picks: () => picks, options };
 }
 
 test('BPX device picker opens the workspace before any discovery and only reads parameters on demand', async t => {
@@ -340,6 +342,23 @@ test('BPX device picker opens the workspace before any discovery and only reads 
   await tick(5000);
   assert.equal(device.gatt.connected, false);
 });
+
+for (const [version, available] of [['V2.0.0', false], ['V2.0.1', true]]) {
+  test(`BPX ${version} ${available ? 'offers' : 'hides'} the TRIGGER mode`, async t => {
+    const { device } = bpx({ version });
+    const { field, settings, tick, options } = await workspace(t, device);
+    await field('connect-ble').click();
+    await tick(1500);
+    assert.equal(field('device-version').textContent, version);
+    settings.click();
+    await new Promise(resolve => setImmediate(resolve));
+    const trigger = options.find(option => option.value === '2');
+    assert.equal(trigger.label, '觸發偵測（TRIGGER）');
+    assert.equal(trigger.disabled, !available);
+    assert.equal(trigger.hidden, !available);
+    assert.equal(options.find(option => option.value === '1' && option.label.includes('AUTO')).disabled, false);
+  });
+}
 
 test('failed version read keeps BPX on the workspace and can be retried on the same connection', async t => {
   const { device, events } = bpx();

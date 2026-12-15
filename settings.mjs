@@ -23,8 +23,11 @@ export const PARAMETERS = [
   { id: 3, label: '量測結束門檻', unit: '%', min: 1, max: 100, step: 1 },
 ];
 
+// The optional third option entry is the first BPX firmware that accepts that value.
 export const BPX_PARAMETERS = [
-  { id: 1, label: '偵測模式', min: 0, max: 1, step: 1, options: [[0, '裝載偵測（LOAD）'], [1, '自動偵測（AUTO）']] },
+  { id: 1, label: '偵測模式', min: 0, max: 2, step: 1, options: [
+    [0, '裝載偵測（LOAD）'], [1, '自動偵測（AUTO）'], [2, '觸發偵測（TRIGGER）', 'V2.0.1'],
+  ] },
   { id: 2, label: '自動偵測門檻', unit: 'RPM', min: 1, max: 59999, step: 1 },
   { id: 3, label: '結束判定', unit: '%', min: 1, max: 100, step: 1 },
   { id: 6, label: '鎖定時間', unit: 'ms', min: 1000, max: 10000, step: 1 },

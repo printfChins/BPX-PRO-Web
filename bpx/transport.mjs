@@ -1,7 +1,7 @@
 import {
   discoverOtaChannels, OTA_SERVICE, OTA_TARGET_CHARACTERISTIC, OTA_VERSION_CHARACTERISTIC, OtaClient,
 } from '../ota.mjs?v=20261215-usb-force';
-import { SETTINGS_SERVICE, SettingsClient } from '../settings.mjs?v=20261215-bpx-legacy2';
+import { SETTINGS_SERVICE, SettingsClient } from '../settings.mjs?v=20261216-bpx-trigger';
 import { confirmUnverifiedDevice, findDeviceProblem, flashUsbFirmware } from '../usb.mjs?v=20261215-usb-force';
 import { withUsbSerialJtagPort } from '../usb-serial.mjs?v=20261210-usb-flash';
 import { BPX_TARGET, compareBpxVersions, inspectBpxImage, inspectBpxUsbDevice } from './firmware.mjs?v=20261215-usb-force';
