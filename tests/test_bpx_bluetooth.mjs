@@ -290,14 +290,14 @@ async function workspace(t, device) {
   const fields = {};
   const field = id => fields[id] ??= new Field();
   const settings = field('settings');
-  settings.dataset.bpxView = 'settings';
+  settings.dataset.panel = 'settings';
   let picks = 0;
   const options = [];
   const globals = {
     document: {
       createElement: () => new Field(),
       getElementById: field,
-      querySelectorAll: selector => selector === '[data-bpx-view]' ? [settings] : [],
+      querySelectorAll: selector => selector === '[data-panel]' ? [settings] : [],
     },
     isSecureContext: true,
     Option: class { constructor(label, value) { Object.assign(this, { label, value }); options.push(this); } },

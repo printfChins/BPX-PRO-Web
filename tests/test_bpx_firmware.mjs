@@ -209,7 +209,7 @@ test('the website catalog orders local BPX files numerically and rejects invalid
 });
 
 test('the BPX catalog lists and validates every hosted firmware image', async () => {
-  const directory = new URL('../bpx/firmware/', import.meta.url);
+  const directory = new URL('../firmware/bpx/', import.meta.url);
   const manifestUrl = new URL('manifest.json', directory);
   const configured = JSON.parse(await readFile(manifestUrl, 'utf8'));
   const files = (await readdir(directory)).filter(file => file.endsWith('.bin'));
@@ -276,7 +276,7 @@ test('direct BPX flashing prepares the latest USB release before opening a port'
   assert.equal(ready.version, 'V1.10');
   assert.deepEqual(ready.image, bytes);
   assert.equal(fetched.length, 1);
-  assert.match(fetched[0], /\/bpx\/firmware\/BRD_BPX_USB_V1\.10\.bin$/);
+  assert.match(fetched[0], /\/firmware\/bpx\/BRD_BPX_USB_V1\.10\.bin$/);
 
   const corrupt = bytes.slice();
   corrupt[appAddress + 351] ^= 1;

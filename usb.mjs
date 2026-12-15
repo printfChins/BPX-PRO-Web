@@ -15,7 +15,9 @@ export const USB_FLASH_LAYOUT = [
   { file: APP_IMAGE, address: 0x10000, maxSize: SLOT_SIZE },
 ];
 
-const firmwareDirectory = new URL('./firmware/', import.meta.url);
+// BPX PRO 燒錄檔與 usb-manifest.json 的資料夾，相對於網站根目錄。
+export const USB_FIRMWARE_FOLDER = 'firmware/bpx-pro/';
+const firmwareDirectory = new URL(USB_FIRMWARE_FOLDER, import.meta.url);
 const ROM_BAUD_RATE = 115200;
 const FLASH_SECTOR_SIZE = 0x1000;
 const PARTITION_TABLE_SIZE = 0xc00;

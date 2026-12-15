@@ -8,6 +8,8 @@
 | `/bpx/` | 第一代 BPX：USB 燒錄、藍牙 OTA 與參數設定 |
 | `/about/` | 關於我（`/support/` 是舊網址，會轉到這裡） |
 
+兩代產品頁使用同一套版面：連線前是產品首頁（連線方式與說明），連線後是裝置工作區，左側為裝置欄，右側為功能分頁（韌體更新、TFT 配色、裝置參數）。共用的介面程式在 `hub.mjs`，樣式在 `style.css`。
+
 說明書是獨立網站：<https://printfchins.github.io/BPX-PRO-MANUAL/>。
 
 ## 瀏覽器
@@ -23,10 +25,12 @@
 
 ## 韌體檔案
 
+每個產品一個資料夾，都放在 `firmware/` 下：
+
 | 資料夾 | 內容 | 來源 |
 | --- | --- | --- |
-| `firmware/` | BPX PRO：`usb-manifest.json` 與四個 USB 燒錄檔；其中的應用程式也用於藍牙 OTA | BPX_PRO_FW 的 `node tools/sync_web_firmware.mjs` |
-| `bpx/firmware/` | 第一代 BPX：`manifest.json`，以及各版本的 OTA 應用程式與 4 MB USB 映像 | BPX_FW 的建置輸出 |
+| `firmware/bpx-pro/` | BPX PRO：`usb-manifest.json` 與四個 USB 燒錄檔；其中的應用程式也用於藍牙 OTA | BPX_PRO_FW 的 `node tools/sync_web_firmware.mjs` |
+| `firmware/bpx/` | 第一代 BPX：`manifest.json`，以及各版本的 OTA 應用程式與 4 MB USB 映像 | BPX_FW 的建置輸出 |
 
 網站只發布在實機驗證過的版本。
 

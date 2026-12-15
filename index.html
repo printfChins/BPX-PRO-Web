@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
@@ -7,9 +7,9 @@
   <meta name="description" content="連線 BPX PRO，檢查韌體更新、預覽 TFT 配色並調整裝置參數。">
   <title>BPX 裝置中心</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css?v=20261214-connection-notice">
-  <script type="module" src="./products.mjs?v=20261215-usb-force"></script>
-  <script type="module" src="./app.mjs?v=20261215-usb-force"></script>
+  <link rel="stylesheet" href="./style.css?v=20261216-unified-hub">
+  <script type="module" src="./products.mjs?v=20261216-unified-hub"></script>
+  <script type="module" src="./app.mjs?v=20261216-unified-hub"></script>
 </head>
 <body>
   <main class="shell">
@@ -30,7 +30,7 @@
           <h2 id="connect-title">BPX PRO</h2>
           <div class="product-links">
             <a href="https://printfchins.github.io/BPX-PRO-MANUAL/" target="_blank" rel="noopener" aria-label="BPX PRO 說明書">說明書</a>&emsp;
-            <a href="./bpx/?v=20261215-usb-force">一代 BPX 連線</a>
+            <a href="./bpx/?v=20261216-unified-hub">一代 BPX 連線</a>
           </div>
         </div>
         <img class="launcher-display" src="./assets/bpx-pro-outline.svg" width="376" height="310" alt="BPX PRO 產品正面線稿">
@@ -149,114 +149,139 @@
     </section>
 
     <div class="hub-layout" id="device-workspace" hidden>
-      <aside class="device-rail">
-        <section class="connection-panel card" aria-labelledby="device-name">
-          <div class="connection-meta">
-            <h2 id="device-name">BPX PRO</h2>
-            <span id="connection-status" class="connection-status" data-connected="false" role="status">尚未連線</span>
-            <p id="device-transport" class="transport">—</p>
+      <aside class="device-rail" aria-label="已連線的裝置">
+        <section class="device-card" aria-labelledby="device-name">
+          <div class="device-figure">
+            <img src="./assets/bpx-pro-outline.svg" width="376" height="310" alt="">
           </div>
+          <div class="device-identity">
+            <h2 id="device-name">BPX PRO</h2>
+            <span class="connection-status" id="connection-status" data-connected="false" role="status">尚未連線</span>
+          </div>
+          <dl class="device-facts">
+            <div><dt>連線方式</dt><dd id="device-transport">—</dd></div>
+          </dl>
           <div class="connection-actions">
-            <button class="view-button" id="back-to-connect" type="button" hidden>返回連線</button>
+            <button class="button secondary" id="back-to-connect" type="button" hidden>返回連線</button>
           </div>
         </section>
-        <nav class="view-navigation" aria-label="裝置功能">
-          <button class="view-button" type="button" data-panel="device" aria-controls="panel-device" aria-pressed="true">韌體</button>
-          <button class="view-button" type="button" data-panel="palette" aria-controls="panel-palette" aria-pressed="false">TFT 配色</button>
-          <button class="view-button" type="button" data-panel="settings" aria-controls="panel-settings" aria-pressed="false">裝置參數</button>
+        <nav class="rail-links" aria-label="相關連結">
+          <a href="https://printfchins.github.io/BPX-PRO-MANUAL/" target="_blank" rel="noopener">說明書</a>
         </nav>
       </aside>
 
-      <div class="workspace" id="hub-views" tabindex="-1">
-        <section class="view" id="panel-device" aria-labelledby="firmware-title">
-          <section class="firmware-card card">
-            <h2 id="firmware-title">韌體更新</h2>
-            <dl class="version-grid">
-              <div class="version-cell">
-                <dt>裝置版本</dt>
-                <dd id="device-version">—</dd>
+      <div class="workspace">
+        <nav class="view-tabs" aria-label="裝置功能">
+          <button class="view-tab" type="button" data-panel="firmware" aria-controls="panel-firmware" aria-pressed="true">韌體更新</button>
+          <button class="view-tab" type="button" data-panel="palette" aria-controls="panel-palette" aria-pressed="false">TFT 配色</button>
+          <button class="view-tab" type="button" data-panel="settings" aria-controls="panel-settings" aria-pressed="false">裝置參數</button>
+        </nav>
+
+        <div class="workspace-views" id="hub-views" tabindex="-1">
+          <section class="view firmware-view" id="panel-firmware" aria-labelledby="firmware-title">
+            <section class="panel">
+              <header class="panel-head">
+                <h2 id="firmware-title">韌體更新</h2>
+              </header>
+              <div class="panel-body">
+                <dl class="version-grid">
+                  <div class="version-cell">
+                    <dt>裝置版本</dt>
+                    <dd id="device-version">—</dd>
+                  </div>
+                  <div class="version-cell latest">
+                    <dt>最新版本</dt>
+                    <dd id="latest-version">—</dd>
+                  </div>
+                </dl>
+                <p class="status-line" id="firmware-message" role="status"></p>
+                <div class="progress-region" id="progress-region" hidden>
+                  <progress id="update-progress" max="100" value="0" aria-label="更新進度">0%</progress>
+                  <p class="status-line" id="progress-text" role="status"></p>
+                </div>
+                <div class="actions firmware-actions">
+                  <button class="button primary" id="retry-usb" type="button" hidden>重試 USB 連線</button>
+                  <button class="button secondary" id="inspect-usb-firmware" type="button" hidden>檢查舊版韌體</button>
+                  <button class="button primary" id="update-firmware" type="button" hidden>更新韌體</button>
+                  <button class="button secondary" id="cancel-update" type="button" hidden>取消更新</button>
+                </div>
               </div>
-              <div class="version-cell latest">
-                <dt>最新版本</dt>
-                <dd id="latest-version">—</dd>
-              </div>
-            </dl>
-            <p class="status-line" id="firmware-message" role="status"></p>
-            <div class="progress-region" id="progress-region" hidden>
-              <progress id="update-progress" max="100" value="0" aria-label="更新進度">0%</progress>
-              <p class="status-line" id="progress-text" role="status"></p>
-            </div>
-            <div class="actions firmware-actions">
-              <button class="button primary" id="retry-usb" type="button" hidden>重試 USB 連線</button>
-              <button class="button secondary" id="inspect-usb-firmware" type="button" hidden>檢查舊版韌體</button>
-              <button class="button primary" id="update-firmware" type="button" hidden>更新韌體</button>
-              <button class="button secondary" id="cancel-update" type="button" hidden>取消更新</button>
-            </div>
+            </section>
           </section>
-        </section>
 
-        <section class="view palette-view" id="panel-palette" aria-labelledby="palette-title" hidden>
-          <figure class="preview-card card">
-            <figcaption class="preview-caption">
-              <strong>TFT 預覽</strong>
-              <span>160 × 80</span>
-            </figcaption>
-            <label class="preview-modes">
-              <span>預覽畫面</span>
-              <select id="preview-scene"></select>
-            </label>
-            <div class="preview-frame">
-              <div class="preview-image">
-                <canvas id="tft-preview" width="160" height="80" role="img" aria-label="BPX PRO TFT 配色即時預覽" aria-describedby="preview-hint">TFT 配色即時預覽</canvas>
-                <span class="preview-pixel" aria-hidden="true"></span>
+          <section class="view palette-view" id="panel-palette" aria-labelledby="palette-title" hidden>
+            <figure class="panel preview-card">
+              <figcaption class="panel-head">
+                <strong>TFT 預覽</strong>
+                <span class="panel-meta">160 × 80</span>
+              </figcaption>
+              <div class="panel-body">
+                <label class="preview-modes">
+                  <span>預覽畫面</span>
+                  <select id="preview-scene"></select>
+                </label>
+                <div class="preview-frame">
+                  <div class="preview-image">
+                    <canvas id="tft-preview" width="160" height="80" role="img" aria-label="BPX PRO TFT 配色即時預覽" aria-describedby="preview-hint">TFT 配色即時預覽</canvas>
+                    <span class="preview-pixel" aria-hidden="true"></span>
+                  </div>
+                </div>
+                <p class="preview-hint" id="preview-hint">點選畫面部位調色</p>
+                <div class="active-color">
+                  <div>
+                    <h3 class="active-color-name"></h3>
+                    <p class="color-link-scope" id="color-link-scope" aria-live="polite"></p>
+                  </div>
+                  <div class="active-color-controls">
+                    <input class="color-swatch" type="color" id="palette-color" form="palette-form" aria-label="調整所選部位的顏色" aria-describedby="color-link-scope">
+                    <input class="color-value" type="text" id="palette-hex" form="palette-form" aria-label="所選部位目前色號" aria-describedby="color-link-scope" maxlength="7" autocomplete="off" spellcheck="false">
+                  </div>
+                </div>
+                <div class="related-previews" aria-label="相同預設色號的其他畫面"></div>
               </div>
-            </div>
-            <p class="preview-hint" id="preview-hint">點選畫面部位調色</p>
-            <div class="active-color">
-              <div>
-                <h3 class="active-color-name"></h3>
-                <p class="color-link-scope" id="color-link-scope" aria-live="polite"></p>
-              </div>
-              <div class="active-color-controls">
-                <input class="color-swatch" type="color" id="palette-color" form="palette-form" aria-label="調整所選部位的顏色" aria-describedby="color-link-scope">
-                <input class="color-value" type="text" id="palette-hex" form="palette-form" aria-label="所選部位目前色號" aria-describedby="color-link-scope" maxlength="7" autocomplete="off" spellcheck="false">
-              </div>
-            </div>
-            <div class="related-previews" aria-label="相同預設色號的其他畫面"></div>
-          </figure>
+            </figure>
 
-          <form class="editor-card card" id="palette-form">
-            <div class="palette-heading">
-              <h2 id="palette-title">TFT 配色</h2>
-              <span class="palette-scene-name"></span>
-            </div>
-            <div class="palette-columns"><span>部位</span><span>預設色號</span></div>
-            <div class="palette-regions" id="palette-fields"></div>
-            <footer class="palette-controls">
-              <p class="status-line" id="palette-status" role="status"></p>
-              <div class="actions">
-                <button class="button secondary" id="palette-defaults" type="button">恢復預設配色</button>
-                <button class="button primary" id="palette-save" type="submit" disabled>儲存到裝置</button>
+            <form class="panel palette-editor" id="palette-form">
+              <header class="panel-head">
+                <h2 id="palette-title">TFT 配色</h2>
+                <span class="panel-meta palette-scene-name"></span>
+              </header>
+              <div class="panel-body">
+                <div class="palette-columns"><span>部位</span><span>預設色號</span></div>
+                <div class="palette-regions" id="palette-fields"></div>
               </div>
-              <div class="actions">
-                <button class="button secondary" id="palette-upload" type="button">匯入配色檔</button>
-                <button class="button secondary" id="palette-download" type="button">下載配色檔</button>
-                <input type="file" id="palette-import" accept=".json,application/json" hidden>
-              </div>
-            </footer>
-          </form>
-        </section>
+              <footer class="panel-foot palette-controls">
+                <p class="status-line" id="palette-status" role="status"></p>
+                <div class="actions">
+                  <button class="button secondary" id="palette-upload" type="button">匯入配色檔</button>
+                  <button class="button secondary" id="palette-download" type="button">下載配色檔</button>
+                  <input type="file" id="palette-import" accept=".json,application/json" hidden>
+                </div>
+                <div class="actions">
+                  <button class="button secondary" id="palette-defaults" type="button">恢復預設配色</button>
+                  <button class="button primary" id="palette-save" type="submit" disabled>儲存到裝置</button>
+                </div>
+              </footer>
+            </form>
+          </section>
 
-        <section class="view" id="panel-settings" aria-labelledby="settings-title" hidden>
-          <form class="editor-card card" id="settings-form">
-            <h2 id="settings-title">裝置參數</h2>
-            <div class="editor-fields" id="settings-fields"></div>
-            <p class="status-line" id="settings-status" role="status"></p>
-            <div class="actions">
-              <button class="button primary" id="settings-save" type="submit" disabled>儲存設定</button>
-            </div>
-          </form>
-        </section>
+          <section class="view settings-view" id="panel-settings" aria-labelledby="settings-title" hidden>
+            <form class="panel" id="settings-form">
+              <header class="panel-head">
+                <h2 id="settings-title">裝置參數</h2>
+              </header>
+              <div class="panel-body">
+                <div class="setting-list" id="settings-fields"></div>
+              </div>
+              <footer class="panel-foot">
+                <p class="status-line" id="settings-status" role="status"></p>
+                <div class="actions">
+                  <button class="button primary" id="settings-save" type="submit" disabled>儲存設定</button>
+                </div>
+              </footer>
+            </form>
+          </section>
+        </div>
       </div>
     </div>
 

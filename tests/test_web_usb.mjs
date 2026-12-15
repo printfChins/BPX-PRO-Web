@@ -8,7 +8,7 @@ import * as usb from '../usb.mjs';
 
 const { flashUsbFirmware, loadUsbImages, loadUsbManifest } = usb;
 
-const firmwareFolder = new URL('../firmware/', import.meta.url);
+const firmwareFolder = new URL('../firmware/bpx-pro/', import.meta.url);
 const offsets = [0x0, 0x8000, 0xe000, 0x10000];
 const nvsAddress = 0x9000;
 const nvsSize = 0x5000;
@@ -743,7 +743,7 @@ test('force install keeps the QC backup if writing is interrupted and restores i
 });
 
 test('direct BPX PRO install rejects a BPX application in either OTA slot', { timeout: 8000 }, async () => {
-  const bpx = await readFile(new URL('../bpx/firmware/BRD_BPX_USB_V1.5.2.bin', import.meta.url));
+  const bpx = await readFile(new URL('../firmware/bpx/BRD_BPX_USB_V1.5.2.bin', import.meta.url));
   const bpxApp = bpx.subarray(0x10000, 0x10000 + 320);
   for (const slot of ['app0', 'app1']) {
     const board = new EspUsbDevice(deviceFlash({ [slot]: bpxApp }), { allowWrite: true });
@@ -757,7 +757,7 @@ test('direct BPX PRO install rejects a BPX application in either OTA slot', { ti
 });
 
 test('direct BPX PRO install asks before overwriting an unidentified board and writes only when confirmed', { timeout: 8000 }, async () => {
-  const bpx = await readFile(new URL('../bpx/firmware/BRD_BPX_USB_V1.5.2.bin', import.meta.url));
+  const bpx = await readFile(new URL('../firmware/bpx/BRD_BPX_USB_V1.5.2.bin', import.meta.url));
   const bpxApp = bpx.subarray(0x10000, 0x10000 + 320);
   const declined = new EspUsbDevice(deviceFlash({ app0: bpxApp }), { allowWrite: true });
   const environment = androidHost(declined);

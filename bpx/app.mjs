@@ -1,23 +1,24 @@
 import { UNSUPPORTED_BROWSER_NOTICE } from '../connection-notice.mjs';
 import { SLOT_SIZE } from '../ota.mjs?v=20261215-usb-force';
 import { BPX_PARAMETERS } from '../settings.mjs?v=20261216-bpx-trigger';
-import { USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261215-usb-force';
+import { USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261216-unified-hub';
 import {
   compareBpxVersions, findVersion, FULL_IMAGE_SIZE, inspectBpxImage, listBpxFirmware, loadBpxFirmware,
   loadLatestBpxUsbFirmware,
-} from './firmware.mjs?v=20261215-usb-force';
-import { connectBpxBluetooth, flashBpxUsb, requestBpxBluetooth } from './transport.mjs?v=20261216-bpx-trigger';
+} from './firmware.mjs?v=20261216-unified-hub';
+import { connectBpxBluetooth, flashBpxUsb, requestBpxBluetooth } from './transport.mjs?v=20261216-unified-hub';
+import { collectElements, createSettingField, panelButtons, showMessage } from '../hub.mjs?v=20261216-unified-hub';
 
-const ui = Object.fromEntries([
+const ui = collectElements([
   'notice', 'device-picker', 'device-workspace', 'device-name', 'connection-status', 'device-transport',
   'connect-usb', 'connect-ble', 'retry-ble', 'back-to-connect', 'device-version', 'selected-version', 'firmware-form',
   'published-source', 'local-source', 'release-select', 'refresh-list', 'firmware-file', 'source-status',
   'usb-note', 'progress-region', 'update-progress', 'progress-text', 'start-update', 'cancel-update',
   'flash-firmware', 'cancel-flash', 'flash-progress-region', 'flash-progress', 'flash-status',
-  'bpx-views', 'firmware-panel', 'settings-panel', 'settings-form', 'settings-fields', 'settings-status', 'settings-save',
-].map(id => [id, document.getElementById(id)]));
+  'hub-views', 'panel-firmware', 'panel-settings', 'settings-form', 'settings-fields', 'settings-status', 'settings-save',
+]);
 const sourceButtons = [...document.querySelectorAll('[data-source]')];
-const viewButtons = [...document.querySelectorAll('[data-bpx-view]')];
+const viewButtons = panelButtons();
 const usbReady = isSecureContext && usbSupported();
 const bleReady = isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const reconnectDelay = 700;
@@ -49,39 +50,10 @@ let latestUsb;
 let factoryFlash;
 
 function makeParameterField(parameter) {
-  const row = document.createElement('label');
-  row.className = 'setting-row';
-  row.hidden = true;
-  const title = document.createElement('span');
-  title.className = 'setting-label';
-  title.textContent = parameter.label;
-  const input = document.createElement(parameter.options ? 'select' : 'input');
-  input.required = true;
-  input.disabled = true;
-  row.append(title);
-  const choices = [];
-  if (parameter.options) {
-    for (const [value, label, minVersion] of parameter.options) {
-      choices.push({ option: new Option(label, String(value)), value, minVersion });
-    }
-    input.append(...choices.map(choice => choice.option));
-    row.append(input);
-  } else {
-    input.type = 'number';
-    input.inputMode = 'numeric';
-    input.min = parameter.min;
-    input.max = parameter.max;
-    input.step = parameter.step;
-    const control = document.createElement('span');
-    control.className = 'setting-control';
-    const unit = document.createElement('span');
-    unit.className = 'setting-unit';
-    unit.textContent = parameter.unit;
-    control.append(input, unit);
-    row.append(control);
-  }
-  ui['settings-fields'].append(row);
-  return { row, input, choices };
+  const field = createSettingField(ui['settings-fields'], parameter);
+  field.row.hidden = true;
+  field.input.disabled = true;
+  return field;
 }
 
 // Older firmware rejects newer option values, so they stay unavailable unless the device already uses them.
@@ -98,8 +70,7 @@ function syncChoices(current, id, choices) {
 const parameterFields = new Map(BPX_PARAMETERS.map(parameter => [parameter.id, makeParameterField(parameter)]));
 
 function message(id, text, tone = 'info') {
-  ui[id].textContent = text;
-  ui[id].dataset.tone = tone;
+  showMessage(ui[id], text, tone);
 }
 
 function selection() {
@@ -163,12 +134,14 @@ function render() {
   ui['back-to-connect'].disabled = Boolean(update || session?.reconnecting || session?.settingsOperation === 'saving');
   ui['back-to-connect'].textContent = connected ? '中斷連線' : '返回連線';
 
-  ui['bpx-views'].hidden = !ble;
-  ui['firmware-panel'].hidden = settingsVisible;
-  ui['settings-panel'].hidden = !settingsVisible;
+  ui['panel-firmware'].hidden = settingsVisible;
+  ui['panel-settings'].hidden = !settingsVisible;
+  // USB 只提供完整燒錄，參數設定分頁只在藍牙連線時出現。
   for (const button of viewButtons) {
-    button.setAttribute('aria-pressed', String(button.dataset.bpxView === session?.view));
-    button.disabled = Boolean(update || readingVersion || !connected);
+    const panel = button.dataset.panel;
+    button.setAttribute('aria-pressed', String(panel === (settingsVisible ? 'settings' : 'firmware')));
+    button.hidden = panel !== 'firmware' && !ble;
+    button.disabled = Boolean(update) || (panel !== 'firmware' && Boolean(readingVersion || !connected));
   }
   for (const [id, { row, input, choices }] of parameterFields) {
     row.hidden = !session?.parameters?.has(id) || (id === 2 && parameterFields.get(1).input.value !== '1');
@@ -327,7 +300,7 @@ function openWorkspace(details) {
   fillReleases();
   showSourceStatus();
   render();
-  ui['firmware-form'].closest('section').focus({ preventScroll: true });
+  ui['hub-views'].focus({ preventScroll: true });
   if (!listed) void refreshCatalog();
 }
 
@@ -617,8 +590,10 @@ ui['back-to-connect'].addEventListener('click', () => {
   ui[`connect-${current.kind}`].focus();
 });
 for (const button of viewButtons) button.addEventListener('click', () => {
-  if (session?.kind !== 'ble' || update || session.readingVersion || !session.link.connected) return;
-  session.view = button.dataset.bpxView;
+  if (session?.kind !== 'ble' || update) return;
+  const view = button.dataset.panel;
+  if (view !== 'firmware' && (session.readingVersion || !session.link.connected)) return;
+  session.view = view;
   if (session.view === 'settings' && !session.parameters && !session.settingsOperation &&
       !session.finished && session.link.connected) {
     void readParameters(session);

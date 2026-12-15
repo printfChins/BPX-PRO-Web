@@ -2,15 +2,16 @@ import { UNSUPPORTED_BROWSER_NOTICE } from './connection-notice.mjs';
 import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs?v=20261215-usb-force';
 import {
   connectUsbDevice, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported,
-} from './usb.mjs?v=20261215-usb-force';
+} from './usb.mjs?v=20261216-unified-hub';
 import { connectUsbConfiguration } from './usb-settings.mjs';
-import { firmwareUpdateState, loadReleaseApplication } from './release.mjs?v=20261215-usb-force';
+import { firmwareUpdateState, loadReleaseApplication } from './release.mjs?v=20261216-unified-hub';
 import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs';
 import { PALETTE_COLORS, PALETTE_SCHEMA } from './palette.mjs';
 import { createPaletteEditor } from './palette-editor.mjs';
 import { TFT_PREVIEW_FRAMES } from './tft-preview-frames.mjs';
+import { collectElements, createSettingField, panelButtons, showMessage, showPanel } from './hub.mjs?v=20261216-unified-hub';
 
-const ui = Object.fromEntries([
+const ui = collectElements([
   'connect-ble', 'connect-usb', 'connection-status', 'device-name', 'device-transport',
   'device-version', 'latest-version', 'firmware-message', 'update-firmware', 'cancel-update',
   'update-progress', 'progress-text', 'progress-region', 'notice', 'tft-preview', 'palette-fields',
@@ -19,7 +20,7 @@ const ui = Object.fromEntries([
   'device-picker', 'device-workspace', 'hub-views', 'back-to-connect', 'retry-usb', 'inspect-usb-firmware',
   'preview-scene', 'palette-download', 'palette-upload', 'palette-import',
   'flash-firmware', 'cancel-flash', 'flash-progress', 'flash-progress-region', 'flash-status',
-].map(id => [id, document.getElementById(id)]));
+]);
 const bluetoothReady = isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const usbReady = isSecureContext && usbSupported();
 const legacyVersionLabel = '舊版（未回報版本）';
@@ -27,7 +28,7 @@ const connectionLabels = {
   idle: '尚未連線', connecting: '正在連線…', connected: '已連線',
   waiting: '等待裝置開機', download: '下載模式',
 };
-const panels = [...document.querySelectorAll('[data-panel]')];
+const panels = panelButtons();
 const preventExit = event => { event.preventDefault(); event.returnValue = true; };
 // USB flashing must stay possible on a board that cannot be identified, after a warning.
 const confirmUnverified = reason => window.confirm(`${reason}\n\n仍要清除整個 Flash 並燒錄 BPX PRO 韌體嗎？` +
@@ -41,34 +42,12 @@ let progressPercent = 0;
 let updateAbort;
 
 function message(id, text, tone = 'info') {
-  ui[id].textContent = text;
-  ui[id].dataset.tone = tone;
+  showMessage(ui[id], text, tone);
 }
 
 function makeSettingField(parameter) {
-  const row = document.createElement('label');
-  row.className = 'setting-row';
-  const name = document.createElement('span');
-  name.className = 'setting-label';
-  name.textContent = parameter.label;
-  const control = document.createElement('span');
-  control.className = 'setting-control';
-  const input = document.createElement('input');
-  input.type = 'number';
-  input.min = parameter.min;
-  input.max = parameter.max;
-  input.step = parameter.step;
-  input.required = true;
+  const { input } = createSettingField(ui['settings-fields'], parameter);
   input.addEventListener('input', render);
-  control.append(input);
-  if (parameter.unit) {
-    const unit = document.createElement('span');
-    unit.className = 'setting-unit';
-    unit.textContent = parameter.unit;
-    control.append(unit);
-  }
-  row.append(name, control);
-  ui['settings-fields'].append(row);
   return input;
 }
 
@@ -76,11 +55,7 @@ const settingsInputs = new Map(PARAMETERS.map(parameter => [parameter.id, makeSe
 const palette = createPaletteEditor(ui['tft-preview'], ui['palette-fields'], render);
 
 function selectPanel(panel) {
-  for (const button of panels) {
-    const selected = button.dataset.panel === panel;
-    button.setAttribute('aria-pressed', String(selected));
-    document.getElementById(button.getAttribute('aria-controls')).hidden = !selected;
-  }
+  showPanel(panels, panel);
 }
 
 function isConnected(current) {
@@ -319,7 +294,7 @@ async function connect(kind, { usbPort, inspectFirmware = false } = {}) {
   connection = current;
   busy = operation;
   progressStage = undefined;
-  selectPanel('device');
+  selectPanel('firmware');
   showDisconnectedSettings();
   message('notice', usbPort ? '正在確認 USB 裝置與韌體版本…' : kind === 'ble' ?
     '請在瀏覽器清單中選擇 BPX PRO。' : '請選擇 BPX PRO 的 USB 連接埠。');

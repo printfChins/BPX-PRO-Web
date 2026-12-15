@@ -1,7 +1,7 @@
 import { BPX_PRO_TARGET, SLOT_SIZE } from '../ota.mjs?v=20261215-usb-force';
-import { inspectPartitions, inspectUsbDevicePartitions, otaSequence } from '../usb.mjs?v=20261215-usb-force';
+import { inspectPartitions, inspectUsbDevicePartitions, otaSequence } from '../usb.mjs?v=20261216-unified-hub';
 
-const firmwareDirectory = new URL('./firmware/', import.meta.url);
+const firmwareDirectory = new URL('../firmware/bpx/', import.meta.url);
 export const BPX_TARGET = 'BRD_BPX_OTA_IMAGE_V1_C3';
 export const FULL_IMAGE_SIZE = 4 * 1024 * 1024;
 const PARTITION_ADDRESS = 0x8000;
@@ -141,7 +141,7 @@ function catalogEntry(item) {
 
 export function normalizeBpxFirmware(manifest) {
   if (manifest?.target !== BPX_TARGET || !Array.isArray(manifest.files)) {
-    throw new Error('一代 BPX 的 firmware/manifest.json 清單格式錯誤。');
+    throw new Error('一代 BPX 的 firmware/bpx/manifest.json 清單格式錯誤。');
   }
   const releases = manifest.files.map(catalogEntry);
   if (releases.includes(null) || new Set(releases.map(release => release.file.toLowerCase())).size !== releases.length) {
@@ -155,7 +155,7 @@ const firmwareUrl = file => new URL(encodeURIComponent(file), firmwareDirectory)
 
 export async function listBpxFirmware({ fetchFile = fetch, signal } = {}) {
   const response = await fetchFile(new URL('manifest.json', firmwareDirectory), { cache: 'no-store', signal });
-  if (!response.ok) throw new Error(`無法讀取 BPX 的 firmware/manifest.json（HTTP ${response.status}）。`);
+  if (!response.ok) throw new Error(`無法讀取 BPX 的 firmware/bpx/manifest.json（HTTP ${response.status}）。`);
   const releases = normalizeBpxFirmware(await response.json());
   const available = [];
   for (let offset = 0; offset < releases.length; offset += CATALOG_BATCH_SIZE) {

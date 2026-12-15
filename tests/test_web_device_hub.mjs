@@ -42,7 +42,7 @@ test('BLE fetches only the published application and verifies its hash, target a
   const fetchFile = async url => { fetched.push(url.pathname); return new Response(image); };
   assert.deepEqual(await loadReleaseApplication(manifest, { fetchFile }), image);
   assert.equal(fetched.length, 1);
-  assert.match(fetched[0], /firmware\/BRD_BPX_PRO_IDF\.bin$/);
+  assert.match(fetched[0], /\/firmware\/bpx-pro\/BRD_BPX_PRO_IDF\.bin$/);
   await assert.rejects(loadReleaseApplication({ ...manifest, version: 'V1.0.4' }, { fetchFile }), /版本/);
   application.sha256 = '0'.repeat(64);
   await assert.rejects(loadReleaseApplication(manifest, { fetchFile }), /校驗/);

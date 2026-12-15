@@ -7,9 +7,9 @@
   <meta name="description" content="更新一代 BPX 韌體，或透過藍牙調整裝置參數。">
   <title>BPX 韌體更新｜BPX 裝置中心</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="../style.css?v=20261214-connection-notice">
-  <script type="module" src="../products.mjs?v=20261215-usb-force"></script>
-  <script type="module" src="./app.mjs?v=20261216-bpx-trigger"></script>
+  <link rel="stylesheet" href="../style.css?v=20261216-unified-hub">
+  <script type="module" src="../products.mjs?v=20261216-unified-hub"></script>
+  <script type="module" src="./app.mjs?v=20261216-unified-hub"></script>
 </head>
 <body>
   <main class="shell">
@@ -85,72 +85,101 @@
     </section>
 
     <div class="hub-layout" id="device-workspace" hidden>
-      <aside class="device-rail">
-        <section class="connection-panel card" aria-labelledby="device-name">
-          <div class="connection-meta">
-            <div class="device-identity">
-              <h2 id="device-name">BPX</h2>
-              <span class="connection-status" id="connection-status">尚未連線</span>
-            </div>
-            <dl class="transport"><dt>連線方式</dt><dd id="device-transport">—</dd></dl>
+      <aside class="device-rail" aria-label="已連線的裝置">
+        <section class="device-card" aria-labelledby="device-name">
+          <div class="device-figure">
+            <img src="../assets/bpx-outline.svg" width="757" height="624" alt="">
           </div>
+          <div class="device-identity">
+            <h2 id="device-name">BPX</h2>
+            <span class="connection-status" id="connection-status" data-connected="false" role="status">尚未連線</span>
+          </div>
+          <dl class="device-facts">
+            <div><dt>連線方式</dt><dd id="device-transport">—</dd></div>
+          </dl>
           <div class="connection-actions">
-            <button class="button secondary" type="button" id="back-to-connect">返回連線</button>
+            <button class="button secondary" id="retry-ble" type="button" hidden>重新連線</button>
+            <button class="button secondary" id="back-to-connect" type="button">返回連線</button>
           </div>
         </section>
-        <button class="button secondary" type="button" id="retry-ble" hidden>重新連線</button>
-        <nav class="view-navigation bpx-views" id="bpx-views" aria-label="裝置功能" hidden>
-          <button class="view-button" type="button" data-bpx-view="firmware" aria-controls="firmware-panel" aria-pressed="true">韌體更新</button>
-          <button class="view-button" type="button" data-bpx-view="settings" aria-controls="settings-panel" aria-pressed="false">參數設定</button>
+        <nav class="rail-links" aria-label="相關連結">
+          <a href="https://github.com/printfChins/BRD-Beyblade-RPM-Detector" target="_blank" rel="noopener">原始碼</a>
         </nav>
       </aside>
 
-      <section class="firmware-card card" id="firmware-panel" aria-labelledby="firmware-title" tabindex="-1">
-        <h2 id="firmware-title">韌體更新</h2>
-        <dl class="version-grid">
-          <div class="version-cell"><dt>裝置版本</dt><dd id="device-version">—</dd></div>
-          <div class="version-cell latest"><dt>選擇的版本</dt><dd id="selected-version">—</dd></div>
-        </dl>
+      <div class="workspace">
+        <nav class="view-tabs" aria-label="裝置功能">
+          <button class="view-tab" type="button" data-panel="firmware" aria-controls="panel-firmware" aria-pressed="true">韌體更新</button>
+          <button class="view-tab" type="button" data-panel="settings" aria-controls="panel-settings" aria-pressed="false" hidden>裝置參數</button>
+        </nav>
 
-        <form class="bpx-form editor-fields" id="firmware-form">
-          <nav class="view-navigation bpx-source" aria-label="韌體來源">
-            <button class="view-button" data-source="published" aria-pressed="true" type="button">網站韌體</button>
-            <button class="view-button" data-source="local" aria-pressed="false" type="button">本機檔案</button>
-          </nav>
-          <div class="bpx-firmware-file" id="published-source">
-            <label for="release-select">選擇網站韌體</label>
-            <div class="bpx-firmware-row">
-              <select id="release-select"></select>
-              <button class="button secondary" id="refresh-list" type="button">重新整理</button>
-            </div>
-          </div>
-          <div class="bpx-firmware-file" id="local-source" hidden>
-            <label for="firmware-file">選擇一代 BPX 韌體</label>
-            <input type="file" id="firmware-file" accept=".bin,application/octet-stream">
-          </div>
-          <p class="status-line" id="source-status" role="status"></p>
-          <p class="status-line" id="usb-note" data-tone="warning" hidden>USB 完整燒錄會清除 Flash，包括裝置設定與紀錄。</p>
-          <div class="progress-region" id="progress-region" hidden>
-            <progress id="update-progress" max="100" value="0" aria-label="韌體更新進度">0%</progress>
-            <p class="status-line" id="progress-text" role="status"></p>
-          </div>
-          <div class="actions">
-            <button class="button primary" id="start-update" type="submit" disabled>更新韌體</button>
-            <button class="button secondary" id="cancel-update" type="button" hidden>取消更新</button>
-          </div>
-        </form>
-      </section>
+        <div class="workspace-views" id="hub-views" tabindex="-1">
+          <section class="view firmware-view" id="panel-firmware" aria-labelledby="firmware-title">
+            <section class="panel">
+              <header class="panel-head">
+                <h2 id="firmware-title">韌體更新</h2>
+              </header>
+              <div class="panel-body">
+                <dl class="version-grid">
+                  <div class="version-cell">
+                    <dt>裝置版本</dt>
+                    <dd id="device-version">—</dd>
+                  </div>
+                  <div class="version-cell latest">
+                    <dt>選擇的版本</dt>
+                    <dd id="selected-version">—</dd>
+                  </div>
+                </dl>
 
-      <section class="view" id="settings-panel" aria-labelledby="settings-title" hidden>
-        <form class="editor-card card" id="settings-form">
-          <h2 id="settings-title">參數設定</h2>
-          <div class="editor-fields" id="settings-fields"></div>
-          <p class="status-line" id="settings-status" role="status"></p>
-          <div class="actions">
-            <button class="button primary" id="settings-save" type="submit" disabled>儲存設定</button>
-          </div>
-        </form>
-      </section>
+                <form class="firmware-form" id="firmware-form">
+                  <div class="source-switch" role="group" aria-label="韌體來源">
+                    <button class="view-button" data-source="published" aria-pressed="true" type="button">網站韌體</button>
+                    <button class="view-button" data-source="local" aria-pressed="false" type="button">本機檔案</button>
+                  </div>
+                  <div class="field" id="published-source">
+                    <label for="release-select">選擇網站韌體</label>
+                    <div class="field-row">
+                      <select id="release-select"></select>
+                      <button class="button secondary" id="refresh-list" type="button">重新整理</button>
+                    </div>
+                  </div>
+                  <div class="field" id="local-source" hidden>
+                    <label for="firmware-file">選擇一代 BPX 韌體</label>
+                    <input type="file" id="firmware-file" accept=".bin,application/octet-stream">
+                  </div>
+                  <p class="status-line" id="source-status" role="status"></p>
+                  <p class="status-line" id="usb-note" data-tone="warning" hidden>USB 完整燒錄會清除 Flash，包括裝置設定與紀錄。</p>
+                  <div class="progress-region" id="progress-region" hidden>
+                    <progress id="update-progress" max="100" value="0" aria-label="韌體更新進度">0%</progress>
+                    <p class="status-line" id="progress-text" role="status"></p>
+                  </div>
+                  <div class="actions">
+                    <button class="button primary" id="start-update" type="submit" disabled>更新韌體</button>
+                    <button class="button secondary" id="cancel-update" type="button" hidden>取消更新</button>
+                  </div>
+                </form>
+              </div>
+            </section>
+          </section>
+
+          <section class="view settings-view" id="panel-settings" aria-labelledby="settings-title" hidden>
+            <form class="panel" id="settings-form">
+              <header class="panel-head">
+                <h2 id="settings-title">裝置參數</h2>
+              </header>
+              <div class="panel-body">
+                <div class="setting-list" id="settings-fields"></div>
+              </div>
+              <footer class="panel-foot">
+                <p class="status-line" id="settings-status" role="status"></p>
+                <div class="actions">
+                  <button class="button primary" id="settings-save" type="submit" disabled>儲存設定</button>
+                </div>
+              </footer>
+            </form>
+          </section>
+        </div>
+      </div>
     </div>
   </main>
 </body>
