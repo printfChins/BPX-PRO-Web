@@ -1,12 +1,12 @@
 import { UNSUPPORTED_BROWSER_NOTICE } from '../connection-notice.mjs';
-import { SLOT_SIZE } from '../ota.mjs';
-import { BPX_PARAMETERS, SettingsClient } from '../settings.mjs?v=20261211-bpx-settings';
+import { SLOT_SIZE } from '../ota.mjs?v=20261215-bpx-ble';
+import { BPX_PARAMETERS, SettingsClient } from '../settings.mjs?v=20261215-bpx-ble';
 import { USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261211-board-check';
 import {
   compareBpxVersions, findVersion, FULL_IMAGE_SIZE, inspectBpxImage, listBpxFirmware, loadBpxFirmware,
   loadLatestBpxUsbFirmware,
 } from './firmware.mjs?v=20261211-bpx-catalog';
-import { connectBpxBluetooth, flashBpxUsb, requestBpxBluetooth } from './transport.mjs?v=20261211-bpx-catalog';
+import { connectBpxBluetooth, flashBpxUsb, requestBpxBluetooth } from './transport.mjs?v=20261215-bpx-ble';
 
 const ui = Object.fromEntries([
   'notice', 'device-picker', 'device-workspace', 'device-name', 'connection-status', 'device-transport',
@@ -327,8 +327,9 @@ async function connectBluetooth() {
   let ota;
   try {
     device = await requestBpxBluetooth();
-    ota = await connectBpxBluetooth(device);
-    await ota.info();
+    ota = await connectBpxBluetooth(device, {
+      onStage: stage => message('notice', `正在${stage}…`),
+    });
     const onDisconnect = () => {
       if (session?.device !== device) return;
       if (!update && !session.finished) message('notice', '藍牙連線已中斷，請返回後重新連線。', 'warning');
@@ -336,7 +337,6 @@ async function connectBluetooth() {
     };
     device.addEventListener('gattserverdisconnected', onDisconnect);
     openWorkspace({ kind: 'ble', device, ota, onDisconnect, version: ota.firmwareVersion });
-    void readParameters(session);
   } catch (error) {
     ota?.disconnect();
     const cancelled = !device && error.name === 'NotFoundError';
@@ -493,8 +493,12 @@ ui['back-to-connect'].addEventListener('click', () => {
   ui[`connect-${current.kind}`].focus();
 });
 for (const button of viewButtons) button.addEventListener('click', () => {
-  if (session?.kind !== 'ble') return;
+  if (session?.kind !== 'ble' || update) return;
   session.view = button.dataset.bpxView;
+  if (session.view === 'settings' && !session.parameters && !session.settingsOperation &&
+      !session.finished && session.ota.connected) {
+    void readParameters(session);
+  }
   render();
 });
 for (const button of sourceButtons) button.addEventListener('click', () => {

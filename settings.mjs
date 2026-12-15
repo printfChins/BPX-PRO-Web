@@ -1,3 +1,5 @@
+import { writeBleCommand } from './ble-write.mjs';
+
 const uuid = suffix => `c757000${suffix}-9040-4c7b-87b1-086ef858ace7`;
 export const SETTINGS_SERVICE = uuid('1');
 export const USB_SETTINGS = Object.freeze({ identify: 0x30, read: 0x31, release: 0x32 });
@@ -194,7 +196,7 @@ async function exchangeBle(device, request, response, packet, saving) {
   response.addEventListener('characteristicvaluechanged', onValue);
   device.addEventListener('gattserverdisconnected', onDisconnect);
   try {
-    await request.writeValueWithResponse(packet);
+    await writeBleCommand(request, packet);
     timeout = setTimeout(onDisconnect, saving ? 5500 : 1600);
     const notification = await result;
     if (notification) return notification;

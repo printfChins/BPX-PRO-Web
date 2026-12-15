@@ -1,4 +1,5 @@
 import { md5 } from './md5.mjs';
+import { writeBleCommand } from './ble-write.mjs';
 
 export const OTA_SERVICE = 'c7570010-9040-4c7b-87b1-086ef858ace7';
 export const DEVICE_NAME = 'BEYBLADE_TOOL01';
@@ -84,6 +85,22 @@ async function readProIdentity({ service }) {
   return { target, version: await readFirmwareVersion(service) };
 }
 
+// Only a complete OTA service can establish that the optional model ID is absent.
+// Reuse the discovered characteristics instead of issuing three more BLE requests.
+export async function discoverOtaChannels(service) {
+  if (typeof service.getCharacteristics !== 'function') return null;
+  let list;
+  try { list = await service.getCharacteristics(); }
+  catch (error) {
+    if (error?.name === 'NotSupportedError') return null;
+    throw error;
+  }
+  if (!Array.isArray(list) || !list.every(item => typeof item?.uuid === 'string')) return null;
+  const byId = new Map(list.map(item => [item.uuid.toLowerCase(), item]));
+  if (![CONTROL, DATA, STATUS].every(id => byId.has(id))) return null;
+  return byId;
+}
+
 function decodeStatus(value) {
   if (value?.byteLength !== 20 || value.getUint8(19) !== 1) return null;
   const phase = value.getUint8(3);
@@ -124,6 +141,7 @@ export class OtaClient {
   #control;
   #data;
   #status;
+  #subscribed = false;
   #target;
   #firmwareVersion;
   #inspectImage;
@@ -143,17 +161,26 @@ export class OtaClient {
 
   static async connect(device, {
     readIdentity = readProIdentity, inspectImage = inspectFirmware, windowPackets = WINDOW_PACKETS,
+    deferNotifications = false, onStage = () => {},
   } = {}) {
+    onStage('建立藍牙連線');
     const gatt = await device.gatt.connect();
     try {
+      onStage('尋找韌體更新服務');
       const service = await gatt.getPrimaryService(OTA_SERVICE);
-      const { target, version } = await readIdentity({ device, gatt, service });
-      const control = await service.getCharacteristic(CONTROL);
-      const data = await service.getCharacteristic(DATA);
-      const status = await service.getCharacteristic(STATUS);
-      await status.startNotifications();
-      return new OtaClient(device, control, data, status, target, version, inspectImage, windowPackets);
+      const { target, version, channels } = await readIdentity({ device, gatt, service, onStage });
+      onStage('確認韌體更新通道');
+      const control = channels?.get(CONTROL) ?? await service.getCharacteristic(CONTROL);
+      const data = channels?.get(DATA) ?? await service.getCharacteristic(DATA);
+      const status = channels?.get(STATUS) ?? await service.getCharacteristic(STATUS);
+      const client = new OtaClient(device, control, data, status, target, version, inspectImage, windowPackets);
+      if (!deferNotifications) await client.#subscribe();
+      client.#requireConnection();
+      return client;
     } catch (error) {
+      if (!gatt.connected) {
+        throw new DOMException(`藍牙已中斷。${error?.message || ''}`, 'NetworkError');
+      }
       gatt.disconnect();
       throw error;
     }
@@ -191,7 +218,7 @@ export class OtaClient {
       this.#status.addEventListener('characteristicvaluechanged', onValue);
       this.#device.addEventListener('gattserverdisconnected', onDisconnect);
       try {
-        await characteristic.writeValueWithResponse(packet);
+        await writeBleCommand(characteristic, packet);
         const deadline = new Promise(resolve => { timer = setTimeout(resolve, responseMs); });
         let reply = await Promise.race([notified, deadline]);
         if (!reply) {
@@ -219,13 +246,23 @@ export class OtaClient {
     return this.#exchange(this.#control, packet);
   }
 
-  info() { return this.#command(OP.INFO, this.#nextId()); }
+  async #subscribe() {
+    if (this.#subscribed) return;
+    await this.#status.startNotifications();
+    this.#subscribed = true;
+  }
+
+  async info() {
+    this.#requireConnection();
+    await this.#subscribe();
+    return this.#command(OP.INFO, this.#nextId());
+  }
 
   async #sendWindows(id, image, signal, onProgress) {
     let reply = await this.#command(OP.SYNC, id);
     let offset = confirmOffset(reply, 0, 0, image.length);
     let stalled = 0;
-    let fast = this.#data.properties.writeWithoutResponse &&
+    let fast = this.#data.properties?.writeWithoutResponse &&
       typeof this.#data.writeValueWithoutResponse === 'function';
     let limit = MAX_PAYLOAD;
 
@@ -239,7 +276,7 @@ export class OtaClient {
         sent = end;
         try {
           if (fast) await this.#data.writeValueWithoutResponse(packet);
-          else await this.#data.writeValueWithResponse(packet);
+          else await writeBleCommand(this.#data, packet);
         } catch (error) {
           if (!this.connected || (!fast && limit === DEFAULT_PAYLOAD)) throw error;
           if (fast) fast = false;

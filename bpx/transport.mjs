@@ -1,5 +1,5 @@
-import { OTA_SERVICE, OTA_TARGET_CHARACTERISTIC, OtaClient } from '../ota.mjs';
-import { SETTINGS_SERVICE } from '../settings.mjs';
+import { discoverOtaChannels, OTA_SERVICE, OTA_TARGET_CHARACTERISTIC, OtaClient } from '../ota.mjs?v=20261215-bpx-ble';
+import { SETTINGS_SERVICE } from '../settings.mjs?v=20261215-bpx-ble';
 import { flashUsbFirmware } from '../usb.mjs?v=20261211-board-check';
 import { withUsbSerialJtagPort } from '../usb-serial.mjs?v=20261210-usb-flash';
 import { BPX_TARGET, inspectBpxImage, inspectBpxUsbDevice } from './firmware.mjs?v=20261211-bpx-catalog';
@@ -21,34 +21,55 @@ async function optional(operation) {
   catch (error) { if (error.name !== 'NotFoundError') throw error; return null; }
 }
 
-async function readBpxIdentity({ device, gatt, service }) {
-  const identity = await optional(() => service.getCharacteristic(OTA_TARGET_CHARACTERISTIC));
-  const target = identity ? text.decode(await identity.readValue()).trim() : null;
-  if (target && target !== BPX_TARGET) throw new Error('此裝置型號與一代 BPX 不符。請選擇左側的對應產品。');
+// BPX V1.5.2 only has 0011–0013. Discover the optional model ID without
+// asking the BLE bridge to open a characteristic that is absent on BPX.
+async function findModelId(service, channels) {
+  if (channels) return channels.get(OTA_TARGET_CHARACTERISTIC);
+  try {
+    return await service.getCharacteristic(OTA_TARGET_CHARACTERISTIC);
+  } catch (error) {
+    // Only a missing characteristic is optional. Access, link and read errors remain fatal.
+    if (error?.name === 'NotFoundError' ||
+        (error?.name === 'Error' && /\bcharacteristic\b.*\bnot found\b/i.test(error.message))) return null;
+    throw error;
+  }
+}
 
+async function readBpxIdentity({ device, gatt, service, onStage }) {
+  onStage('確認 BPX 型號');
+  const channels = await discoverOtaChannels(service);
+  const identity = await findModelId(service, channels);
+  if (identity && text.decode(await identity.readValue()).trim() !== BPX_TARGET) {
+    throw new Error('此裝置型號與一代 BPX 不符。請選擇對應的產品頁面。');
+  }
+
+  onStage('讀取 BPX 韌體版本');
   const settings = await optional(() => gatt.getPrimaryService(SETTINGS_SERVICE));
   const characteristic = settings ? await optional(() => settings.getCharacteristic(SETTINGS_VERSION)) : null;
   const value = characteristic ? text.decode(await characteristic.readValue()).trim() : '';
   const version = /^V\d+(?:\.\d+){0,3}$/i.test(value) ? value.toUpperCase() : null;
   const legacyName = /^(?:BEYBLADE_TOOL_BRD_[\da-f]{4}|BRD_BPX(?:[_-][\da-f]{4})?)$/i.test(device.name ?? '');
-  if (!target && !version && !legacyName) {
+  if (!identity && !version && !legacyName) {
     throw new Error('無法確認這台裝置是一代 BPX。請使用 USB 有線燒錄。');
   }
-  return { target: BPX_TARGET, version };
+  return { target: BPX_TARGET, version, channels };
 }
 
-export async function connectBpxBluetooth(device) {
+export async function connectBpxBluetooth(device, { onStage = () => {} } = {}) {
+  let stage;
   try {
     return await OtaClient.connect(device, {
       readIdentity: readBpxIdentity,
       inspectImage: bytes => inspectBpxImage(bytes, 'ble'),
       windowPackets: 8,
+      deferNotifications: true,
+      onStage(next) { stage = next; onStage(next); },
     });
   } catch (error) {
-    if (error.name === 'NotFoundError' && device.gatt.connected === false) {
-      throw new Error('此裝置未提供藍牙 OTA。請使用 USB 有線燒錄。', { cause: error });
-    }
-    throw error;
+    const detail = error?.name === 'NotFoundError'
+      ? '找不到必要的藍牙服務或欄位。請確認選擇的是一代 BPX，或改用 USB 有線連線。'
+      : error?.message || String(error);
+    throw new Error(`${stage}失敗（${error?.name || 'Error'}）。${detail}`, { cause: error });
   }
 }
 
