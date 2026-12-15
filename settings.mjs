@@ -59,7 +59,11 @@ export class SettingsClient {
     const response = await service.getCharacteristic(uuid('3'));
     await response.startNotifications();
     return new SettingsClient((packet, saving) => exchangeBle(device, request, response, packet, saving),
-      (suffix, length) => readOptional(service, suffix, length), options);
+      (suffix, length) => {
+        // Older BPX firmware has no extended fields, or only 0008 and 0009.
+        if (options?.bpx && parseInt(suffix, 16) > options.lastBpxField) return null;
+        return readOptional(service, suffix, length, options?.bpx);
+      }, options);
   }
 
   #exchange(opcode, parameter = 0, value = 0, scene = 0) {
@@ -211,14 +215,15 @@ async function exchangeBle(device, request, response, packet, saving) {
   }
 }
 
-async function readOptional(service, suffix, length) {
+async function readOptional(service, suffix, length, bpx) {
   try {
     const characteristic = await service.getCharacteristic(uuid(suffix));
     const value = await characteristic.readValue();
     if (value.byteLength !== length) throw new Error('裝置回傳的設定格式不相容。');
     return value;
   } catch (error) {
-    if (error.name === 'NotFoundError') return null;
+    if (error.name === 'NotFoundError' ||
+        (bpx && error.name === 'Error' && /characteristic.*not found/i.test(error.message))) return null;
     throw error;
   }
 }

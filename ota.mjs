@@ -92,7 +92,8 @@ export async function discoverOtaChannels(service) {
   let list;
   try { list = await service.getCharacteristics(); }
   catch (error) {
-    if (error?.name === 'NotSupportedError') return null;
+    if (error?.name === 'NotSupportedError' ||
+        (error?.name === 'Error' && /not (?:implemented|supported)/i.test(error.message))) return null;
     throw error;
   }
   if (!Array.isArray(list) || !list.every(item => typeof item?.uuid === 'string')) return null;
@@ -159,6 +160,17 @@ export class OtaClient {
     this.#windowPackets = windowPackets;
   }
 
+  // An existing GATT session can outlive the update feature. The caller owns
+  // that connection, including cleanup if any OTA channel is unavailable.
+  static async fromService(device, service, { target, version, channels }, { inspectImage, windowPackets } = {}) {
+    const control = channels?.get(CONTROL) ?? await service.getCharacteristic(CONTROL);
+    const data = channels?.get(DATA) ?? await service.getCharacteristic(DATA);
+    const status = channels?.get(STATUS) ?? await service.getCharacteristic(STATUS);
+    const client = new OtaClient(device, control, data, status, target, version, inspectImage, windowPackets);
+    client.#requireConnection();
+    return client;
+  }
+
   static async connect(device, {
     readIdentity = readProIdentity, inspectImage = inspectFirmware, windowPackets = WINDOW_PACKETS,
     deferNotifications = false, onStage = () => {},
@@ -168,12 +180,9 @@ export class OtaClient {
     try {
       onStage('尋找韌體更新服務');
       const service = await gatt.getPrimaryService(OTA_SERVICE);
-      const { target, version, channels } = await readIdentity({ device, gatt, service, onStage });
+      const identity = await readIdentity({ device, gatt, service, onStage });
       onStage('確認韌體更新通道');
-      const control = channels?.get(CONTROL) ?? await service.getCharacteristic(CONTROL);
-      const data = channels?.get(DATA) ?? await service.getCharacteristic(DATA);
-      const status = channels?.get(STATUS) ?? await service.getCharacteristic(STATUS);
-      const client = new OtaClient(device, control, data, status, target, version, inspectImage, windowPackets);
+      const client = await OtaClient.fromService(device, service, identity, { inspectImage, windowPackets });
       if (!deferNotifications) await client.#subscribe();
       client.#requireConnection();
       return client;

@@ -1,16 +1,16 @@
 import { UNSUPPORTED_BROWSER_NOTICE } from '../connection-notice.mjs';
-import { SLOT_SIZE } from '../ota.mjs?v=20261215-bpx-ble';
-import { BPX_PARAMETERS, SettingsClient } from '../settings.mjs?v=20261215-bpx-ble';
+import { SLOT_SIZE } from '../ota.mjs?v=20261215-bpx-legacy2';
+import { BPX_PARAMETERS } from '../settings.mjs?v=20261215-bpx-legacy2';
 import { USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261211-board-check';
 import {
   compareBpxVersions, findVersion, FULL_IMAGE_SIZE, inspectBpxImage, listBpxFirmware, loadBpxFirmware,
   loadLatestBpxUsbFirmware,
 } from './firmware.mjs?v=20261211-bpx-catalog';
-import { connectBpxBluetooth, flashBpxUsb, requestBpxBluetooth } from './transport.mjs?v=20261215-bpx-ble';
+import { connectBpxBluetooth, flashBpxUsb, requestBpxBluetooth } from './transport.mjs?v=20261215-bpx-legacy2';
 
 const ui = Object.fromEntries([
   'notice', 'device-picker', 'device-workspace', 'device-name', 'connection-status', 'device-transport',
-  'connect-usb', 'connect-ble', 'back-to-connect', 'device-version', 'selected-version', 'firmware-form',
+  'connect-usb', 'connect-ble', 'retry-ble', 'back-to-connect', 'device-version', 'selected-version', 'firmware-form',
   'published-source', 'local-source', 'release-select', 'refresh-list', 'firmware-file', 'source-status',
   'usb-note', 'progress-region', 'update-progress', 'progress-text', 'start-update', 'cancel-update',
   'flash-firmware', 'cancel-flash', 'flash-progress-region', 'flash-progress', 'flash-status',
@@ -20,6 +20,8 @@ const sourceButtons = [...document.querySelectorAll('[data-source]')];
 const viewButtons = [...document.querySelectorAll('[data-bpx-view]')];
 const usbReady = isSecureContext && usbSupported();
 const bleReady = isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
+const reconnectDelay = 700;
+const initialConnectionWindow = 5000;
 const keepPageOpen = event => { event.preventDefault(); event.returnValue = true; };
 const stages = {
   permission: `請在瀏覽器清單選擇 ${USB_SERIAL_JTAG_NAME} 並允許存取。`,
@@ -110,7 +112,9 @@ function render() {
   const local = session?.source === 'local';
   const selected = selection();
   const version = selected?.version ?? (selected === latestUsb?.release ? latestUsb?.version : null);
-  const connected = session?.ota?.connected;
+  const connected = session?.link?.connected;
+  const recovering = session?.reconnecting || session?.reconnectTimer != null;
+  const readingVersion = session?.readingVersion;
   const settingsVisible = ble && session.view === 'settings';
   const canEdit = settingsVisible && connected && session.parameters &&
     !session.settingsOperation && !update && !session.finished;
@@ -128,16 +132,26 @@ function render() {
   ui['device-name'].textContent = session?.device?.name || 'BPX';
   ui['device-transport'].textContent = usb ? 'USB 有線' : session ? '藍牙' : '—';
   ui['connection-status'].dataset.connected = String(Boolean(connected));
-  ui['connection-status'].textContent = connected ? '已連線' : session?.usbDevice ? '已檢查' : '尚未連線';
-  ui['device-version'].textContent = session?.version || (session?.usbDevice?.blank ? '空白裝置' : '—');
+  ui['connection-status'].textContent = connected ? '已連線' : recovering ? '重新連線中…' :
+    ble ? '已斷線' : session?.usbDevice ? '已檢查' : '尚未連線';
+  ui['device-version'].textContent = ble
+    ? (session.link.firmwareVersion || (session.link.legacy ? '舊版' : readingVersion ? '讀取中…' : '—'))
+    : session?.version || (session?.usbDevice?.blank ? '空白裝置' : '—');
   ui['selected-version'].textContent = version ?? (selected ? '讀取後確認' : '—');
-  ui['back-to-connect'].disabled = Boolean(update || session?.settingsOperation === 'saving');
+  ui['retry-ble'].hidden = !ble || Boolean(session.finished || recovering ||
+    (connected && (session.link.firmwareVersion || session.link.legacy || session.versionTimer != null || readingVersion)));
+  ui['retry-ble'].disabled = Boolean(update || session?.settingsOperation);
+  ui['retry-ble'].textContent = connected ? '重新讀取版本' : '重新連線';
+  ui['back-to-connect'].disabled = Boolean(update || session?.reconnecting || session?.settingsOperation === 'saving');
   ui['back-to-connect'].textContent = connected ? '中斷連線' : '返回連線';
 
   ui['bpx-views'].hidden = !ble;
   ui['firmware-panel'].hidden = settingsVisible;
   ui['settings-panel'].hidden = !settingsVisible;
-  for (const button of viewButtons) button.setAttribute('aria-pressed', String(button.dataset.bpxView === session?.view));
+  for (const button of viewButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.bpxView === session?.view));
+    button.disabled = Boolean(update || readingVersion || !connected);
+  }
   for (const [id, { row, input }] of parameterFields) {
     row.hidden = !session?.parameters?.has(id) || (id === 2 && parameterFields.get(1).input.value !== '1');
     input.disabled = !canEdit || row.hidden;
@@ -156,7 +170,7 @@ function render() {
   ui['firmware-file'].disabled = Boolean(update || session?.checkingFile);
   ui['usb-note'].hidden = !usb;
   ui['start-update'].textContent = usb ? '清除並燒錄' : '更新韌體';
-  ui['start-update'].disabled = !selected || Boolean(update || session?.finished || session?.settingsOperation ||
+  ui['start-update'].disabled = !selected || Boolean(update || readingVersion || session?.finished || session?.settingsOperation ||
     (!local && listRequest) || (!usb && !connected));
   ui['cancel-update'].hidden = !update || update.locked;
 }
@@ -297,15 +311,18 @@ function openWorkspace(details) {
 }
 
 async function readParameters(current) {
+  clearVersionTimer(current);
   current.settingsOperation = 'reading';
   message('settings-status', '正在讀取裝置參數…');
   render();
   try {
-    const configuration = await SettingsClient.connect(current.device, { bpx: true });
+    const configuration = await current.link.openSettings();
+    if (session !== current || !current.link.connected) return;
     const values = await configuration.readSettings();
-    if (session !== current) return;
+    if (session !== current || !current.link.connected) return;
     current.configuration = configuration;
     setParameterValues(current, values);
+    message('notice', '');
     message('settings-status', '');
   } catch (error) {
     if (session !== current) return;
@@ -318,29 +335,105 @@ async function readParameters(current) {
   }
 }
 
+function clearVersionTimer(current) {
+  clearTimeout(current.versionTimer);
+  current.versionTimer = undefined;
+}
+
+async function readVersion(current) {
+  if (session !== current || current.readingVersion || current.settingsOperation || update || !current.link.connected) return;
+  clearVersionTimer(current);
+  const { link } = current;
+  current.readingVersion = true;
+  render();
+  try {
+    const version = await link.readVersion();
+    if (session !== current || current.link !== link || !link.connected) return;
+    message('notice', version ? '' : '已連線，但未取得一代 BPX 版本。可重新讀取，或確認是否選到 BPX PRO。', 'warning');
+  } catch (error) {
+    if (session === current && current.link === link && link.connected) {
+      message('notice', '藍牙連線正常。' + error.message + ' 可重新讀取版本。', 'warning');
+    }
+  } finally {
+    if (session === current && current.link === link) {
+      current.readingVersion = false;
+      render();
+    }
+  }
+}
+
+async function retryBluetooth(current) {
+  if (session !== current || current.reconnecting || current.settingsOperation || update || current.finished) return;
+  if (current.link.connected) return readVersion(current);
+  current.reconnectTimer = undefined;
+  current.reconnecting = true;
+  message('notice', '正在重新連線至剛才選擇的 BPX…');
+  render();
+  try {
+    current.link = await connectBpxBluetooth(current.device);
+    // Do not replay the operation that preceded disconnection, even a version read.
+    message('settings-status', '');
+    message('notice', current.link.legacy ? '已重新連線。請選擇裝置功能。' :
+      '已重新連線。可手動讀取版本或選擇裝置功能。', 'success');
+  } catch (error) {
+    message('notice', error.message + ' 請確認其他手機已中斷連線，再按「重新連線」。', 'error');
+  } finally {
+    current.reconnecting = false;
+    render();
+  }
+}
+
+function handleDisconnect(current) {
+  if (session !== current || current.reconnecting || current.reconnectTimer != null) return;
+  clearVersionTimer(current);
+  current.readingVersion = false;
+  current.configuration = undefined;
+  current.parameters = undefined;
+  message('settings-status', '');
+  if (!update && !current.finished) {
+    if (!current.settingsOperation && Date.now() < current.recoverUntil) {
+      current.recoverUntil = 0;
+      message('notice', '藍牙剛連上就中斷，正在嘗試重新連線…', 'warning');
+      current.reconnectTimer = setTimeout(() => retryBluetooth(current), reconnectDelay);
+    } else {
+      message('notice', '藍牙已中斷。請確認其他手機已中斷連線，再按「重新連線」。', 'warning');
+    }
+  }
+  render();
+}
+
 async function connectBluetooth() {
   if (connecting || session || factoryFlash) return;
   connecting = true;
   message('notice', '請在裝置上啟用藍牙，再選擇要連線的 BPX。');
   render();
   let device;
-  let ota;
   try {
     device = await requestBpxBluetooth();
-    ota = await connectBpxBluetooth(device, {
-      onStage: stage => message('notice', `正在${stage}…`),
-    });
-    const onDisconnect = () => {
-      if (session?.device !== device) return;
-      if (!update && !session.finished) message('notice', '藍牙連線已中斷，請返回後重新連線。', 'warning');
-      render();
-    };
-    device.addEventListener('gattserverdisconnected', onDisconnect);
-    openWorkspace({ kind: 'ble', device, ota, onDisconnect, version: ota.firmwareVersion });
+    message('notice', '正在建立藍牙連線…');
+    let link;
+    let retried = false;
+    try {
+      link = await connectBpxBluetooth(device);
+    } catch (error) {
+      if (!['NetworkError', 'Error'].includes(error.cause?.name) && typeof error.cause !== 'string') throw error;
+      retried = true;
+      message('notice', '正在重試建立藍牙連線…');
+      await new Promise(resolve => setTimeout(resolve, reconnectDelay));
+      link = await connectBpxBluetooth(device);
+    }
+    openWorkspace({ kind: 'ble', device, link, recoverUntil: retried ? 0 : Date.now() + initialConnectionWindow });
+    const current = session;
+    current.onDisconnect = () => handleDisconnect(current);
+    device.addEventListener('gattserverdisconnected', current.onDisconnect);
+    if (!link.connected) handleDisconnect(current);
+    else if (!link.legacy && !retried) {
+      current.versionTimer = setTimeout(() => readVersion(current), 800);
+    }
   } catch (error) {
-    ota?.disconnect();
-    const cancelled = !device && error.name === 'NotFoundError';
-    message('notice', cancelled ? '尚未選擇裝置。' : error.message, cancelled ? 'info' : 'error');
+    const cancelled = !device && error?.name === 'NotFoundError';
+    const detail = device ? error.message : '選擇藍牙裝置失敗。' + (error?.message || String(error));
+    message('notice', cancelled ? '尚未選擇裝置。' : detail, cancelled ? 'info' : 'error');
   } finally {
     connecting = false;
     render();
@@ -374,7 +467,7 @@ async function saveParameters(event) {
     message('settings-status', acknowledged ? '設定已儲存。' : '設定已同步。', 'success');
   } catch (error) {
     if (session !== current) return;
-    const savedBeforeDisconnect = acknowledged && !current.ota.connected;
+    const savedBeforeDisconnect = acknowledged && !current.link.connected;
     message('settings-status', savedBeforeDisconnect ? '裝置已確認儲存。重新連線後可讀取設定。' : error.message,
       savedBeforeDisconnect ? 'success' : 'error');
   } finally {
@@ -421,6 +514,7 @@ async function startUpdate(event) {
   if (!session || !selected || update || ui['start-update'].disabled) return;
   const current = session;
   const usb = current.kind === 'usb';
+  if (!usb) clearVersionTimer(current);
 
   const controller = new AbortController();
   update = { controller, locked: false };
@@ -448,13 +542,17 @@ async function startUpdate(event) {
     } else {
       const { version } = await firmware;
       selected.version = version;
+      signal.throwIfAborted();
+      message('progress-text', '正在確認 BPX 型號與更新服務…');
+      const ota = await current.link.openOta();
+      signal.throwIfAborted();
       render();
-      if (current.version && version && compareBpxVersions(version, current.version) < 0 &&
-          !window.confirm(`確定從 ${current.version} 降級到 ${version}？舊版韌體可能需要重新設定裝置。`)) {
+      if (ota.firmwareVersion && version && compareBpxVersions(version, ota.firmwareVersion) < 0 &&
+          !window.confirm(`確定從 ${ota.firmwareVersion} 降級到 ${version}？舊版韌體可能需要重新設定裝置。`)) {
         message('progress-text', '已取消更新。');
         return;
       }
-      await current.ota.update(await image, { signal, onStage: reportStage, onProgress });
+      await ota.update(await image, { signal, onStage: reportStage, onProgress });
     }
     ui['update-progress'].value = 100;
     current.finished = true;
@@ -462,7 +560,7 @@ async function startUpdate(event) {
       ? (result.restarted ? '燒錄已校驗，裝置已重新啟動。' : '燒錄已校驗。請重新啟動裝置。')
       : '裝置已確認更新，稍後會重新啟動。', 'success');
   } catch (error) {
-    const cancelled = error.name === 'AbortError' || error.name === 'NotFoundError';
+    const cancelled = error.name === 'AbortError' || (usb && error.name === 'NotFoundError');
     message('progress-text', cancelled ? '已取消更新。' : error.message, cancelled ? 'info' : 'error');
   } finally {
     window.removeEventListener('beforeunload', keepPageOpen);
@@ -474,12 +572,15 @@ async function startUpdate(event) {
 
 ui['connect-usb'].addEventListener('click', () => { if (!factoryFlash) openWorkspace({ kind: 'usb' }); });
 ui['connect-ble'].addEventListener('click', connectBluetooth);
+ui['retry-ble'].addEventListener('click', () => {
+  if (session?.kind === 'ble' && !ui['retry-ble'].hidden) return retryBluetooth(session);
+});
 ui['flash-firmware'].addEventListener('click', installLatestFirmware);
 ui['cancel-flash'].addEventListener('click', () => {
   if (factoryFlash && !writeStarted(factoryFlash.stage)) factoryFlash.controller.abort();
 });
 ui['back-to-connect'].addEventListener('click', () => {
-  if (!session || update || session.settingsOperation === 'saving') return;
+  if (!session || update || session.reconnecting || session.settingsOperation === 'saving') return;
   const current = session;
   session = undefined;
   if (!loadingLatest) {
@@ -487,16 +588,18 @@ ui['back-to-connect'].addEventListener('click', () => {
     listRequest = undefined;
   }
   if (current.device) current.device.removeEventListener('gattserverdisconnected', current.onDisconnect);
-  current.ota?.disconnect();
+  clearVersionTimer(current);
+  clearTimeout(current.reconnectTimer);
+  current.link?.disconnect();
   message('notice', '');
   render();
   ui[`connect-${current.kind}`].focus();
 });
 for (const button of viewButtons) button.addEventListener('click', () => {
-  if (session?.kind !== 'ble' || update) return;
+  if (session?.kind !== 'ble' || update || session.readingVersion || !session.link.connected) return;
   session.view = button.dataset.bpxView;
   if (session.view === 'settings' && !session.parameters && !session.settingsOperation &&
-      !session.finished && session.ota.connected) {
+      !session.finished && session.link.connected) {
     void readParameters(session);
   }
   render();

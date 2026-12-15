@@ -9,7 +9,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="../style.css?v=20261214-connection-notice">
   <script type="module" src="../products.mjs?v=20261214-connection-notice"></script>
-  <script type="module" src="./app.mjs?v=20261215-bpx-ble"></script>
+  <script type="module" src="./app.mjs?v=20261215-bpx-legacy2"></script>
 </head>
 <body>
   <main class="shell">
@@ -78,7 +78,7 @@
         <details>
           <summary>藍牙連線</summary>
           <div class="help-copy">
-            <p>在裝置上啟用藍牙，選擇 BPX 後即可使用應用程式映像進行 OTA 更新。</p>
+            <p>請先中斷其他手機與 BPX 的連線，再選擇裝置。部分舊版韌體不提供版本號，連線後仍可使用裝置支援的功能。</p>
           </div>
         </details>
       </section>
@@ -98,6 +98,7 @@
             <button class="button secondary" type="button" id="back-to-connect">返回連線</button>
           </div>
         </section>
+        <button class="button secondary" type="button" id="retry-ble" hidden>重新連線</button>
         <nav class="view-navigation bpx-views" id="bpx-views" aria-label="裝置功能" hidden>
           <button class="view-button" type="button" data-bpx-view="firmware" aria-controls="firmware-panel" aria-pressed="true">韌體更新</button>
           <button class="view-button" type="button" data-bpx-view="settings" aria-controls="settings-panel" aria-pressed="false">參數設定</button>
