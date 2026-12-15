@@ -11,6 +11,8 @@ const STATUS = 'c7570013-9040-4c7b-87b1-086ef858ace7';
 const TARGET = 'c7570014-9040-4c7b-87b1-086ef858ace7';
 export { TARGET as OTA_TARGET_CHARACTERISTIC };
 const VERSION = 'c7570015-9040-4c7b-87b1-086ef858ace7';
+export { VERSION as OTA_VERSION_CHARACTERISTIC };
+const BPX_TARGET = 'BRD_BPX_OTA_IMAGE_V1_C3';
 const PROJECT = 'BRD_BPX_PRO_IDF';
 const IMAGE_TAG_OFFSET = 288;
 const IMAGE_TAG_END = IMAGE_TAG_OFFSET + BPX_PRO_TARGET.length;
@@ -65,6 +67,7 @@ async function readDeviceTarget(service) {
     throw new Error('裝置未提供 BPX PRO 型號識別。已確認是 BPX PRO 的舊裝置請先使用 USB 更新。', { cause: error });
   }
   const target = new TextDecoder().decode(await characteristic.readValue());
+  if (target === BPX_TARGET) throw new Error('這是一代 BPX，請改用一代 BPX 頁面。');
   if (target !== BPX_PRO_TARGET) throw new Error('裝置型號與 BPX PRO 專用韌體不相容。');
   return target;
 }

@@ -1,10 +1,10 @@
 import { UNSUPPORTED_BROWSER_NOTICE } from './connection-notice.mjs';
-import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs';
+import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs?v=20261215-usb-force';
 import {
   connectUsbDevice, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported,
-} from './usb.mjs?v=20261214-force-flash';
+} from './usb.mjs?v=20261215-usb-force';
 import { connectUsbConfiguration } from './usb-settings.mjs';
-import { firmwareUpdateState, loadReleaseApplication } from './release.mjs';
+import { firmwareUpdateState, loadReleaseApplication } from './release.mjs?v=20261215-usb-force';
 import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs';
 import { PALETTE_COLORS, PALETTE_SCHEMA } from './palette.mjs';
 import { createPaletteEditor } from './palette-editor.mjs';
@@ -29,6 +29,9 @@ const connectionLabels = {
 };
 const panels = [...document.querySelectorAll('[data-panel]')];
 const preventExit = event => { event.preventDefault(); event.returnValue = true; };
+// USB flashing must stay possible on a board that cannot be identified, after a warning.
+const confirmUnverified = reason => window.confirm(`${reason}\n\n仍要清除整個 Flash 並燒錄 BPX PRO 韌體嗎？` +
+  '若這台不是 BPX PRO，燒錄後將無法正常使用，需改到對應產品的頁面重新燒錄。');
 const canDisconnect = () => !busy || (busy.kind === 'connecting' && isConnected(connection));
 
 let connection;
@@ -402,6 +405,7 @@ async function installFirmware() {
   try {
     const result = await installUsbFirmware({
       signal: flashAbort.signal,
+      confirmUnverified,
       onStage(stage) {
         operation.stage = stage;
         const descriptions = {
@@ -433,7 +437,8 @@ async function installFirmware() {
     message('flash-status', `已燒入 ${result.version}。${qc}${restart}`, 'success');
   } catch (error) {
     progressRegion.hidden = true;
-    if (flashAbort.signal.aborted || (error.name === 'NotFoundError' && operation.stage === 'permission')) {
+    if (flashAbort.signal.aborted || error.name === 'AbortError' ||
+        (error.name === 'NotFoundError' && operation.stage === 'permission')) {
       message('flash-status', '已取消燒錄。');
     } else {
       const detail = error.name === 'TimeoutError' ? '載入韌體逾時，請確認網路連線後重試。' : error.message;

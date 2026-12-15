@@ -1,4 +1,4 @@
-import { loadUsbApplication } from './usb.mjs';
+import { loadUsbApplication } from './usb.mjs?v=20261215-usb-force';
 
 const lastTaggedLegacyBleVersion = 'V1.0.2';
 

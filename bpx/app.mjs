@@ -1,12 +1,12 @@
 import { UNSUPPORTED_BROWSER_NOTICE } from '../connection-notice.mjs';
-import { SLOT_SIZE } from '../ota.mjs?v=20261215-bpx-legacy2';
+import { SLOT_SIZE } from '../ota.mjs?v=20261215-usb-force';
 import { BPX_PARAMETERS } from '../settings.mjs?v=20261215-bpx-legacy2';
-import { USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261211-board-check';
+import { USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261215-usb-force';
 import {
   compareBpxVersions, findVersion, FULL_IMAGE_SIZE, inspectBpxImage, listBpxFirmware, loadBpxFirmware,
   loadLatestBpxUsbFirmware,
-} from './firmware.mjs?v=20261211-bpx-catalog';
-import { connectBpxBluetooth, flashBpxUsb, requestBpxBluetooth } from './transport.mjs?v=20261215-bpx-legacy2';
+} from './firmware.mjs?v=20261215-usb-force';
+import { connectBpxBluetooth, flashBpxUsb, requestBpxBluetooth } from './transport.mjs?v=20261215-usb-force';
 
 const ui = Object.fromEntries([
   'notice', 'device-picker', 'device-workspace', 'device-name', 'connection-status', 'device-transport',
@@ -35,6 +35,9 @@ const stages = {
   restarting: '韌體已校驗，正在重新啟動裝置…',
 };
 const writeStarted = stage => ['writing', 'verifying', 'restarting'].includes(stage);
+// USB flashing must stay possible on a board that cannot be identified, after a warning.
+const confirmUnverified = reason => window.confirm(`${reason}\n\n仍要清除整個 Flash 並燒錄一代 BPX 韌體嗎？` +
+  '若這台不是一代 BPX，燒錄後將無法正常使用，需改到對應產品的頁面重新燒錄。');
 let session;
 let connecting = false;
 let listed;
@@ -268,6 +271,7 @@ async function installLatestFirmware() {
   try {
     const { restarted } = await flashBpxUsb(image, {
       signal: controller.signal,
+      confirmUnverified,
       onStage(stage) {
         operation.stage = stage;
         if (stage === 'writing') {
@@ -289,7 +293,8 @@ async function installLatestFirmware() {
     message('flash-status', `已燒入 ${version}。${restarted ? '' : '請重新啟動裝置。'}`, 'success');
   } catch (error) {
     ui['flash-progress-region'].hidden = true;
-    const cancelled = controller.signal.aborted || (operation.stage === 'permission' && error.name === 'NotFoundError');
+    const cancelled = controller.signal.aborted || error.name === 'AbortError' ||
+      (operation.stage === 'permission' && error.name === 'NotFoundError');
     message('flash-status', cancelled ? '已取消燒錄。' : `燒錄失敗。${error.message}`, cancelled ? 'info' : 'error');
   } finally {
     factoryFlash = undefined;
@@ -536,7 +541,7 @@ async function startUpdate(event) {
   try {
     if (usb) {
       result = await flashBpxUsb(image, {
-        signal, onStage: reportStage, onProgress,
+        signal, onStage: reportStage, onProgress, confirmUnverified,
         onDevice(device) { current.usbDevice = device; current.version = device.version; render(); },
       });
     } else {

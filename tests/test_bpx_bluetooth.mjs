@@ -1,0 +1,479 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { writeBleCommand } from '../ble-write.mjs';
+import { connectBpxBluetooth } from '../bpx/transport.mjs';
+import { BPX_PRO_TARGET, OTA_SERVICE, OtaClient } from '../ota.mjs';
+import { SETTINGS_SERVICE } from '../settings.mjs';
+
+const uuid = suffix => `c75700${suffix}-9040-4c7b-87b1-086ef858ace7`;
+const text = value => new DataView(new TextEncoder().encode(value).buffer);
+
+// First-generation V1.5.2 has 0011..0013 under OTA, and reports its version on 0005.
+// V2.0.0 adds the model (0014) and version (0015) to the OTA service.
+function bpx({ target, otaVersion, missing = new Error('Characteristic not found'), enumerate = true,
+  subscribeError, version = 'V1.5.2', readError, legacyWrites = false } = {}) {
+  const device = new EventTarget();
+  device.name = 'BEYBLADE_TOOL01';
+  const events = [];
+  const status = new EventTarget();
+  status.startNotifications = async () => {
+    events.push('subscribe OTA');
+    if (subscribeError) throw subscribeError;
+    return status;
+  };
+  const write = legacyWrites ? 'writeValue' : 'writeValueWithResponse';
+  const control = { async [write](packet) {
+    const [op, id] = packet;
+    events.push(`OTA ${op}`);
+    const frame = new DataView(new ArrayBuffer(20));
+    frame.setUint8(0, op);
+    frame.setUint8(1, id);
+    frame.setUint8(18, 6);
+    frame.setUint8(19, 1);
+    status.value = frame;
+    status.dispatchEvent(new Event('characteristicvaluechanged'));
+  } };
+  const otaChars = { 11: control, 12: {}, 13: status };
+  if (target !== undefined) otaChars[14] = { readValue: async () => text(target) };
+  if (otaVersion !== undefined) otaChars[15] = { readValue: async () => {
+    events.push('read OTA version');
+    return text(otaVersion);
+  } };
+  const ota = {
+    async getCharacteristic(id) {
+      const key = id.slice(6, 8);
+      events.push(`get ${key}`);
+      if (!otaChars[key]) throw missing;
+      return otaChars[key];
+    },
+  };
+  if (enumerate) {
+    ota.getCharacteristics = async () => Object.entries(otaChars).map(([suffix, item]) =>
+      Object.assign(item, { uuid: uuid(suffix).toUpperCase() }));
+  }
+  const response = new EventTarget();
+  response.startNotifications = async () => { events.push('subscribe settings'); return response; };
+  const request = { async [write](packet) {
+    events.push(`settings ${packet[2]}`);
+    const frame = new DataView(new ArrayBuffer(20));
+    for (const [i, byte] of [0xc2, 1, packet[2], packet[3], 0, packet[4]].entries()) frame.setUint8(i, byte);
+    frame.setUint8(15, 30);
+    response.value = frame;
+    response.dispatchEvent(new Event('characteristicvaluechanged'));
+  } };
+  const settings = { async getCharacteristic(id) {
+    if (id === uuid('05')) return { readValue: async () => {
+      events.push('read version');
+      if (readError) throw readError;
+      return text(version);
+    } };
+    if (id === uuid('02')) return request;
+    if (id === uuid('03')) return response;
+    return { readValue: async () => new DataView(new ArrayBuffer(4)) };
+  } };
+  device.gatt = {
+    connected: false,
+    async connect() { events.push('connected'); this.connected = true; return this; },
+    async getPrimaryService(id) {
+      if (id === OTA_SERVICE) return ota;
+      assert.equal(id, SETTINGS_SERVICE);
+      return settings;
+    },
+    disconnect() {
+      events.push('disconnected');
+      this.connected = false;
+      device.dispatchEvent(new Event('gattserverdisconnected'));
+    },
+  };
+  return { device, events };
+}
+
+test('BPX V1.5.2 opens before discovery and never probes missing 0014 on a complete service', async () => {
+  const { device, events } = bpx();
+  const services = [];
+  const getService = device.gatt.getPrimaryService;
+  device.gatt.getPrimaryService = async id => { services.push(id); return getService(id); };
+  const link = await connectBpxBluetooth(device);
+  assert.equal(link.connected, true);
+  assert.deepEqual(services, []);
+  assert.equal(await link.readVersion(), 'V1.5.2');
+  assert.deepEqual(services, [SETTINGS_SERVICE]);
+  const client = await link.openOta();
+  assert.equal(client.firmwareVersion, 'V1.5.2');
+  assert.equal(client.connected, true);
+  assert.deepEqual(events, ['connected', 'read version']);
+  assert.equal((await client.info()).ready, true);
+  assert.equal((await client.info()).ready, true);
+  assert.deepEqual(events.slice(-3), ['subscribe OTA', 'OTA 1', 'OTA 1']);
+  client.disconnect();
+  assert.equal(client.connected, false);
+});
+
+test('BPX V2.0.0 is identified by its OTA model and version without the settings service', async () => {
+  for (const enumerate of [true, false]) {
+    const { device, events } = bpx({ target: 'BRD_BPX_OTA_IMAGE_V1_C3', otaVersion: 'V2.0.0', version: 'V2.0.0', enumerate });
+    const services = [];
+    const getService = device.gatt.getPrimaryService;
+    device.gatt.getPrimaryService = async id => { services.push(id); return getService(id); };
+    const link = await connectBpxBluetooth(device);
+    const client = await link.openOta();
+    assert.equal(client.firmwareVersion, 'V2.0.0');
+    assert.equal(link.firmwareVersion, 'V2.0.0');
+    assert.deepEqual(services, [OTA_SERVICE]);
+    assert.ok(events.includes('read OTA version'));
+    assert.ok(!events.includes('read version'));
+  }
+});
+
+test('the PRO page names a first-generation BPX that reports its model', async () => {
+  const { device, events } = bpx({ target: 'BRD_BPX_OTA_IMAGE_V1_C3', otaVersion: 'V2.0.0' });
+  await assert.rejects(OtaClient.connect(device), /一代 BPX/);
+  assert.ok(!events.some(event => event.startsWith('OTA ')));
+});
+
+test('an optional characteristic missing without DOMException still permits verified BPX', async () => {
+  const { device } = bpx({ enumerate: false });
+  const link = await connectBpxBluetooth(device);
+  assert.equal((await link.openOta()).firmwareVersion, 'V1.5.2');
+});
+
+test('the PRO landing page has a direct link to the first-generation BLE page on mobile', async () => {
+  const root = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(root, /<a href="\.\/bpx\/\?v=[^"]+">一代 BPX 連線<\/a>/);
+});
+
+test('a bridge stub for listing characteristics falls back to direct model verification', async () => {
+  for (const target of [undefined, BPX_PRO_TARGET]) {
+    const { device, events } = bpx({ target });
+    const service = await device.gatt.getPrimaryService(OTA_SERVICE);
+    service.getCharacteristics = async () => { throw new Error('getCharacteristics is not implemented'); };
+    const link = await connectBpxBluetooth(device);
+    if (target) await assert.rejects(link.openOta(), /型號/);
+    else assert.equal((await link.openOta()).firmwareVersion, 'V1.5.2');
+    assert.equal(events.filter(event => event === 'get 14').length, 1);
+    assert.equal(link.connected, true);
+  }
+});
+
+test('OTA notification failure cannot tear down the verified BPX connection', async () => {
+  const { device, events } = bpx({ enumerate: false, missing: new DOMException('missing', 'NotFoundError'),
+    subscribeError: new DOMException('Subscription unavailable', 'NotSupportedError') });
+  const link = await connectBpxBluetooth(device);
+  const client = await link.openOta();
+  await assert.rejects(client.info(), /Subscription unavailable/);
+  assert.equal(client.connected, true);
+  assert.ok(!events.some(event => event.startsWith('OTA ')));
+  const config = await link.openSettings();
+  assert.equal((await config.readSettings()).get(3), 30);
+});
+
+test('legacy BLE write API can read BPX settings and query OTA with matching replies', async () => {
+  const { device, events } = bpx({ enumerate: false, missing: new DOMException('missing', 'NotFoundError'),
+    legacyWrites: true });
+  const link = await connectBpxBluetooth(device);
+  const client = await link.openOta();
+  assert.equal((await client.info()).ready, true);
+  const config = await link.openSettings();
+  assert.equal((await config.readSettings()).get(3), 30);
+  assert.deepEqual(events.slice(-4), ['subscribe OTA', 'OTA 1', 'subscribe settings', 'settings 1']);
+});
+
+test('unverified identity blocks both writers without closing the physical connection', async () => {
+  for (const options of [
+    { target: BPX_PRO_TARGET }, { target: '' }, { version: 'unknown' },
+    { enumerate: false, missing: new DOMException('Access denied', 'SecurityError') },
+    { enumerate: false, missing: new DOMException('GATT lost', 'NetworkError') },
+    { readError: new DOMException('Read failed', 'NetworkError') },
+  ]) {
+    const { device, events } = bpx(options);
+    const link = await connectBpxBluetooth(device);
+    await assert.rejects(link.openOta());
+    await assert.rejects(link.openSettings());
+    assert.equal(device.gatt.connected, true);
+    assert.ok(!events.some(e => /^(?:OTA |settings |subscribe|disconnected)/.test(e)));
+  }
+});
+
+test('a partial service list cannot hide an explicit PRO identity', async () => {
+  const { device, events } = bpx({ target: BPX_PRO_TARGET });
+  const service = await device.gatt.getPrimaryService(OTA_SERVICE);
+  service.getCharacteristics = async () => [{ uuid: uuid('11') }];
+  const link = await connectBpxBluetooth(device);
+  await assert.rejects(link.openOta(), /型號/);
+  assert.deepEqual(events, ['connected', 'get 14']);
+});
+
+test('a dropped link during version discovery is reported without a second disconnect', async () => {
+  const { device, events } = bpx();
+  const settings = await device.gatt.getPrimaryService(SETTINGS_SERVICE);
+  settings.getCharacteristic = async () => ({ async readValue() {
+    device.gatt.disconnect();
+    throw new DOMException('Link lost', 'NetworkError');
+  } });
+  const link = await connectBpxBluetooth(device);
+  await assert.rejects(link.readVersion(), /讀取 BPX 韌體版本.*NetworkError.*中斷/);
+  assert.equal(events.filter(e => e === 'disconnected').length, 1);
+});
+
+test('a device already connected by the browser is reused, even if a second connect would fail', async () => {
+  const { device, events } = bpx();
+  device.gatt.connected = true;
+  device.gatt.connect = async () => { throw new Error('Duplicate connection'); };
+  const link = await connectBpxBluetooth(device);
+  assert.equal(link.connected, true);
+  assert.deepEqual(events, []);
+});
+
+test('a missing OTA service does not block compatible settings or force a disconnect', async () => {
+  const { device, events } = bpx({ version: 'V1.5.2\0' });
+  const settings = await device.gatt.getPrimaryService(SETTINGS_SERVICE);
+  device.gatt.getPrimaryService = async id => {
+    if (id === SETTINGS_SERVICE) return settings;
+    throw new Error('Service not found');
+  };
+  const link = await connectBpxBluetooth(device);
+  await assert.rejects(link.openOta(), /韌體更新服務/);
+  const config = await link.openSettings();
+  assert.equal((await config.readSettings()).get(3), 30);
+  assert.ok(link.connected);
+  assert.ok(!events.includes('disconnected'));
+});
+
+for (const [version, maxField] of [['V1.2', 4], ['V1.3', 4], ['V1.4', 4], ['V1.4.2', 4],
+  ['V1.4.4', 9], ['V1.5.1', 9], ['V1.5.2', 11]]) {
+  test(`BPX ${version} never requests fields added by later firmware`, async () => {
+    const { device, events } = bpx({ version, enumerate: false, legacyWrites: true });
+    if (maxField === 4) device.name = 'BEYBLADE_TOOL_BRD_012F';
+    const settings = await device.gatt.getPrimaryService(SETTINGS_SERVICE);
+    const get = settings.getCharacteristic;
+    const unsupported = [];
+    settings.getCharacteristic = async id => {
+      if (parseInt(id.slice(6, 8), 16) > maxField) {
+        unsupported.push(id);
+        throw new Error('Characteristic not found');
+      }
+      return get(id);
+    };
+    const link = await connectBpxBluetooth(device);
+    assert.equal(await link.readVersion(), maxField === 4 ? null : version);
+    assert.equal((await (await link.openSettings()).readSettings()).size, maxField === 4 ? 4 : maxField - 3);
+    assert.equal((await (await link.openOta()).info()).ready, true);
+    assert.deepEqual(unsupported, []);
+    assert.ok(!events.includes('disconnected'));
+  });
+}
+
+test('rejected writes are never replayed through the legacy browser API', async () => {
+  let repeated = false;
+  const characteristic = {
+    writeValueWithResponse: async () => { throw new DOMException('Lost', 'NetworkError'); },
+    writeValue: async () => { repeated = true; },
+  };
+  await assert.rejects(writeBleCommand(characteristic, new Uint8Array(2)), { name: 'NetworkError' });
+  assert.equal(repeated, false);
+});
+
+async function workspace(t, device) {
+  class Field {
+    dataset = {};
+    listeners = {};
+    addEventListener(event, callback) { this.listeners[event] = callback; }
+    click() { return this.listeners.click(); }
+    append() {}
+    replaceChildren() {}
+    setAttribute() {}
+    checkValidity() { return true; }
+    closest() { return this; }
+    focus() {}
+  }
+  const fields = {};
+  const field = id => fields[id] ??= new Field();
+  const settings = field('settings');
+  settings.dataset.bpxView = 'settings';
+  let picks = 0;
+  const globals = {
+    document: {
+      createElement: () => new Field(),
+      getElementById: field,
+      querySelectorAll: selector => selector === '[data-bpx-view]' ? [settings] : [],
+    },
+    isSecureContext: true, Option: class {},
+    fetch: async () => Response.json({ target: 'BRD_BPX_OTA_IMAGE_V1_C3', files: [] }),
+    navigator: { bluetooth: { requestDevice: async () => { picks++; return device; } } },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else delete globalThis[key];
+    });
+  }
+  await import('../bpx/app.mjs?test=' + encodeURIComponent(t.name));
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const tick = async ms => {
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  return { field, settings, tick, picks: () => picks };
+}
+
+test('BPX device picker opens the workspace before any discovery and only reads parameters on demand', async t => {
+  const { device, events } = bpx({ subscribeError: new Error('Unavailable') });
+  const { field, settings, tick } = await workspace(t, device);
+  await field('connect-ble').click();
+  assert.equal(field('device-workspace').hidden, false);
+  assert.equal(field('connection-status').textContent, '已連線');
+  assert.deepEqual(events, ['connected']);
+  await tick(1500);
+  assert.equal(field('device-version').textContent, 'V1.5.2');
+  assert.deepEqual(events, ['connected', 'read version']);
+  settings.click();
+  settings.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events.slice(2), ['subscribe settings', 'settings 1']);
+  assert.equal(field('settings-status').textContent, '');
+  field('back-to-connect').click();
+  assert.equal(device.gatt.connected, false);
+  assert.equal(field('device-workspace').hidden, true);
+  await tick(5000);
+  assert.equal(device.gatt.connected, false);
+});
+
+test('failed version read keeps BPX on the workspace and can be retried on the same connection', async t => {
+  const { device, events } = bpx();
+  const service = await device.gatt.getPrimaryService(SETTINGS_SERVICE);
+  const get = service.getCharacteristic;
+  service.getCharacteristic = async () => { throw new Error('Connection failed'); };
+  const { field, tick, picks } = await workspace(t, device);
+  await field('connect-ble').click();
+  await tick(1500);
+  assert.equal(field('device-workspace').hidden, false);
+  assert.equal(field('connection-status').textContent, '已連線');
+  assert.match(field('notice').textContent, /讀取 BPX 韌體版本/);
+  assert.equal(field('retry-ble').hidden, false);
+  service.getCharacteristic = get;
+  await field('retry-ble').click();
+  assert.equal(field('device-version').textContent, 'V1.5.2');
+  assert.deepEqual(events, ['connected', 'read version']);
+  assert.equal(picks(), 1);
+});
+
+test('an unanswered version read times out and its late callback cannot replace a successful retry', async t => {
+  const { device, events } = bpx();
+  const service = await device.gatt.getPrimaryService(SETTINGS_SERVICE);
+  const get = service.getCharacteristic;
+  let finish;
+  service.getCharacteristic = async () => ({ readValue: () => new Promise(resolve => { finish = resolve; }) });
+  const { field, tick, settings } = await workspace(t, device);
+  await field('connect-ble').click();
+  await tick(1500);
+  await tick(6500);
+  assert.equal(field('retry-ble').hidden, false);
+  assert.equal(settings.disabled, false);
+  assert.equal(field('connection-status').textContent, '已連線');
+  assert.match(field('notice').textContent, /逾時/);
+  service.getCharacteristic = get;
+  await field('retry-ble').click();
+  finish(text('V1.4.4'));
+  await tick(1);
+  field('release-select').listeners.change();
+  assert.equal(field('device-version').textContent, 'V1.5.2');
+  assert.deepEqual(events, ['connected', 'read version']);
+});
+
+test('a disconnect while reading the version never loops the operation after reconnect', async t => {
+  const { device, events } = bpx();
+  const service = await device.gatt.getPrimaryService(SETTINGS_SERVICE);
+  service.getCharacteristic = async () => ({ readValue: async () => {
+    device.gatt.disconnect();
+    throw new Error('Disconnected');
+  } });
+  const { field, tick } = await workspace(t, device);
+  await field('connect-ble').click();
+  await tick(1000);
+  await tick(1000);
+  await tick(6000);
+  assert.deepEqual(events, ['connected', 'disconnected', 'connected']);
+  assert.equal(field('connection-status').textContent, '已連線');
+  assert.equal(field('retry-ble').hidden, false);
+});
+
+test('a disconnect during settings I/O does not start recovery or replay a command', async t => {
+  const { device, events } = bpx();
+  const service = await device.gatt.getPrimaryService(SETTINGS_SERVICE);
+  const request = await service.getCharacteristic(uuid('02'));
+  request.writeValueWithResponse = async () => {
+    events.push('settings write');
+    device.gatt.disconnect();
+    throw new Error('Connection lost');
+  };
+  const { field, tick, settings } = await workspace(t, device);
+  await field('connect-ble').click();
+  settings.click();
+  await tick(0);
+  await tick(6000);
+  assert.equal(field('retry-ble').hidden, false);
+  assert.equal(device.gatt.connected, false);
+  await field('retry-ble').click();
+  await tick(6000);
+  assert.deepEqual(events, ['connected', 'read version', 'subscribe settings', 'settings write', 'disconnected', 'connected']);
+});
+
+test('an immediate device disconnect is recovered only once without re-opening the picker or probing again', async t => {
+  const { device, events } = bpx();
+  const { field, tick, picks } = await workspace(t, device);
+  await field('connect-ble').click();
+  device.gatt.disconnect();
+  await tick(1600);
+  assert.equal(field('connection-status').textContent, '已連線');
+  await tick(2000);
+  assert.deepEqual(events, ['connected', 'disconnected', 'connected']);
+  device.gatt.disconnect();
+  await tick(5000);
+  assert.equal(device.gatt.connected, false);
+  assert.equal(field('retry-ble').hidden, false);
+  await field('retry-ble').click();
+  assert.equal(field('connection-status').textContent, '已連線');
+  assert.equal(picks(), 1);
+});
+
+test('returning while waiting for automatic recovery cancels the reconnect', async t => {
+  const { device, events } = bpx();
+  const { field, tick } = await workspace(t, device);
+  await field('connect-ble').click();
+  device.gatt.disconnect();
+  field('back-to-connect').click();
+  await tick(5000);
+  assert.equal(field('device-workspace').hidden, true);
+  assert.deepEqual(events, ['connected', 'disconnected']);
+});
+
+test('a transient initial GATT failure retries the same selection, never a permission denial', async t => {
+  const { device, events } = bpx();
+  const connect = device.gatt.connect.bind(device.gatt);
+  let attempts = 0;
+  device.gatt.connect = async () => {
+    if (!attempts++) throw new DOMException('Connection failed', 'NetworkError');
+    return connect();
+  };
+  const { field, tick, picks } = await workspace(t, device);
+  const result = field('connect-ble').click();
+  await tick(0);
+  await tick(1500);
+  await result;
+  assert.equal(field('connection-status').textContent, '已連線');
+  assert.equal(picks(), 1);
+  assert.equal(attempts, 2);
+  field('back-to-connect').click();
+  device.gatt.connect = async () => {
+    attempts++;
+    throw new DOMException('Access denied', 'SecurityError');
+  };
+  await field('connect-ble').click();
+  await tick(5000);
+  assert.equal(attempts, 3);
+  assert.match(field('notice').textContent, /建立藍牙連線.*SecurityError/);
+  assert.deepEqual(events, ['connected', 'disconnected']);
+});

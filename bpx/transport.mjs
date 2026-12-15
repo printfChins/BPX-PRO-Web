@@ -1,13 +1,19 @@
-import { discoverOtaChannels, OTA_SERVICE, OTA_TARGET_CHARACTERISTIC, OtaClient } from '../ota.mjs?v=20261215-bpx-legacy2';
+import {
+  discoverOtaChannels, OTA_SERVICE, OTA_TARGET_CHARACTERISTIC, OTA_VERSION_CHARACTERISTIC, OtaClient,
+} from '../ota.mjs?v=20261215-usb-force';
 import { SETTINGS_SERVICE, SettingsClient } from '../settings.mjs?v=20261215-bpx-legacy2';
-import { flashUsbFirmware } from '../usb.mjs?v=20261211-board-check';
+import { confirmUnverifiedDevice, findDeviceProblem, flashUsbFirmware } from '../usb.mjs?v=20261215-usb-force';
 import { withUsbSerialJtagPort } from '../usb-serial.mjs?v=20261210-usb-flash';
-import { BPX_TARGET, compareBpxVersions, inspectBpxImage, inspectBpxUsbDevice } from './firmware.mjs?v=20261211-bpx-catalog';
+import { BPX_TARGET, compareBpxVersions, inspectBpxImage, inspectBpxUsbDevice } from './firmware.mjs?v=20261215-usb-force';
 
 const DISCOVERY = '55c40000-f8eb-11ec-b939-0242ac120002';
 const SETTINGS_VERSION = 'c7570005-9040-4c7b-87b1-086ef858ace7';
 const USB_SETTINGS = { flashSize: '4MB', flashMode: 'keep', flashFreq: 'keep' };
 const text = new TextDecoder();
+const parseVersion = value => {
+  const version = value.replace(/\0+$/, '').trim();
+  return /^V\d+(?:\.\d+){0,3}$/i.test(version) ? version.toUpperCase() : null;
+};
 
 export function requestBpxBluetooth(bluetooth = navigator.bluetooth) {
   return bluetooth.requestDevice({
@@ -75,7 +81,7 @@ class BpxLink {
     this.#requireConnection();
     const field = settings && await optional(() => settings.getCharacteristic(SETTINGS_VERSION));
     this.#requireConnection();
-    return field ? text.decode(await field.readValue()).replace(/\0+$/, '').trim() : '';
+    return field ? text.decode(await field.readValue()) : '';
   }
 
   async readVersion() {
@@ -89,7 +95,7 @@ class BpxLink {
       });
       const value = await Promise.race([this.#readVersionField(), timeout]);
       this.#requireConnection();
-      this.#version = /^V\d+(?:\.\d+){0,3}$/i.test(value) ? value.toUpperCase() : null;
+      this.#version = parseVersion(value);
       return this.#version;
     } catch (error) {
       if (!this.connected) error = new DOMException('藍牙已中斷。', 'NetworkError');
@@ -107,10 +113,17 @@ class BpxLink {
     const service = await optional(() => this.#device.gatt.getPrimaryService(OTA_SERVICE));
     if (!service && requireOta) throw new Error('找不到韌體更新服務。可使用參數設定，或改用 USB 更新。');
     const channels = service && await discoverOtaChannels(service);
-    const model = channels ? channels.get(OTA_TARGET_CHARACTERISTIC) :
-      service && await optional(() => service.getCharacteristic(OTA_TARGET_CHARACTERISTIC));
+    const characteristic = id => channels ? channels.get(id) :
+      service && optional(() => service.getCharacteristic(id));
+    const model = await characteristic(OTA_TARGET_CHARACTERISTIC);
     if (model && text.decode(await model.readValue()).trim() !== BPX_TARGET) {
       throw new Error('此裝置型號與一代 BPX 不符。請選擇對應的產品頁面。');
+    }
+    // V2.0.0 publishes its version beside the model. Older firmware has neither, so it is never probed.
+    if (model && !this.#version) {
+      const field = await characteristic(OTA_VERSION_CHARACTERISTIC);
+      this.#requireConnection();
+      if (field) this.#version = parseVersion(text.decode(await field.readValue()));
     }
     const version = await this.readVersion();
     if (!model && !version && !this.#legacy) {
@@ -137,12 +150,14 @@ class BpxLink {
   }
 }
 
+// The image is always validated. A board that cannot be identified is flashed only after confirmUnverified agrees.
 export async function flashBpxUsb(image, {
-  environment = navigator, signal, onStage = () => {}, onProgress, onDevice = () => {}, loadTools,
+  environment = navigator, signal, onStage = () => {}, onProgress, onDevice = () => {}, confirmUnverified, loadTools,
 }) {
   const preflight = new AbortController();
   const active = signal ? AbortSignal.any([signal, preflight.signal]) : preflight.signal;
   let deviceMac;
+  let forced = false;
   return withUsbSerialJtagPort((port, attempt, beginWrite) => flashUsbFirmware(
     port, async () => [{ address: 0, data: await image }], {
       signal: attempt,
@@ -158,7 +173,13 @@ export async function flashBpxUsb(image, {
           const mac = await loader.chip.readMac(loader);
           if (deviceMac && deviceMac !== mac) throw new Error('請重新接上原本要燒錄的 BPX。');
           deviceMac = mac;
-          onDevice(await inspectBpxUsbDevice(read));
+          let device = { blank: false, version: null, unverified: true };
+          const problem = await findDeviceProblem(read, async checked => { device = await inspectBpxUsbDevice(checked); });
+          if (problem && !forced) {
+            await confirmUnverifiedDevice(problem, confirmUnverified);
+            forced = true;
+          }
+          onDevice(device);
         } catch (error) {
           if (!attempt.aborted) preflight.abort(error);
           throw error;

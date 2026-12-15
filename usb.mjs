@@ -1,7 +1,7 @@
 import { crc32 } from './crc32.mjs';
 import { createQcNvsPage, isCompletedQc, readCompletedQc } from './factory-qc.mjs';
 import { md5 } from './md5.mjs';
-import { BPX_PRO_TARGET, inspectFirmware, SLOT_SIZE } from './ota.mjs';
+import { BPX_PRO_TARGET, inspectFirmware, SLOT_SIZE } from './ota.mjs?v=20261215-usb-force';
 import { ESPRESSIF_VID, USB_SERIAL_JTAG_PID, withUsbSerialJtagPort } from './usb-serial.mjs?v=20261210-usb-flash';
 
 export { requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported } from './usb-serial.mjs?v=20261210-usb-flash';
@@ -276,6 +276,29 @@ function inspectInstalledApp(bytes, slotSize) {
   return { version, target: BPX_PRO_TARGET };
 }
 
+// Runs a check of the installed firmware and returns its failure instead of throwing it.
+// A failed read still throws: it puts the USB link in doubt, not the firmware.
+export async function findDeviceProblem(read, check) {
+  let readFailure;
+  const tracked = async (address, size) => {
+    try { return await read(address, size); }
+    catch (error) { readFailure = error; throw error; }
+  };
+  try {
+    await check(tracked);
+    return null;
+  } catch (error) {
+    if (error === readFailure) throw error;
+    return error;
+  }
+}
+
+// A board that cannot be identified can still be flashed over USB once the user agrees.
+export async function confirmUnverifiedDevice(problem, confirm) {
+  if (!confirm) throw problem;
+  if (!await confirm(problem.message)) throw new DOMException('已取消燒錄。', 'AbortError');
+}
+
 async function verifyProUsbDevice(read, recovering) {
   let apps;
   if (recovering) {
@@ -476,7 +499,7 @@ function readFlashRecovery(storage, key) {
 
 export async function installUsbFirmware({
   environment = globalThis.navigator, fetchFile = fetch, loadTools = loadEsptool,
-  onStage = () => {}, onProgress, signal, qcStorage = browserQcStorage(),
+  onStage = () => {}, onProgress, signal, qcStorage = browserQcStorage(), confirmUnverified,
 } = {}) {
   const installation = new AbortController();
   const active = signal ? AbortSignal.any([signal, installation.signal]) : installation.signal;
@@ -493,6 +516,7 @@ export async function installUsbFirmware({
   let deviceMac;
   let backupKey;
   let qcRecord;
+  let forced = false;
   try {
     const result = await withUsbSerialJtagPort((port, attempt, beginWrite) =>
       flashUsbFirmware(port, async () => {
@@ -512,7 +536,11 @@ export async function installUsbFirmware({
           try {
             backupKey = mac && `bpx-pro-flash:${mac}`;
             const recovery = readFlashRecovery(qcStorage, backupKey);
-            await verifyProUsbDevice(read, Boolean(recovery));
+            const problem = await findDeviceProblem(read, checked => verifyProUsbDevice(checked, Boolean(recovery)));
+            if (problem && !forced) {
+              await confirmUnverifiedDevice(problem, confirmUnverified);
+              forced = true;
+            }
             qcRecord = readCompletedQc(await read(NVS_ADDRESS, NVS_SIZE)) ?? recovery?.qc;
           } catch (error) {
             if (!attempt.aborted) installation.abort(error);

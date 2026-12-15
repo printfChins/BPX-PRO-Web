@@ -1,5 +1,5 @@
-import { BPX_PRO_TARGET, SLOT_SIZE } from '../ota.mjs';
-import { inspectPartitions, inspectUsbDevicePartitions, otaSequence } from '../usb.mjs?v=20261211-board-check';
+import { BPX_PRO_TARGET, SLOT_SIZE } from '../ota.mjs?v=20261215-usb-force';
+import { inspectPartitions, inspectUsbDevicePartitions, otaSequence } from '../usb.mjs?v=20261215-usb-force';
 
 const firmwareDirectory = new URL('./firmware/', import.meta.url);
 export const BPX_TARGET = 'BRD_BPX_OTA_IMAGE_V1_C3';
@@ -86,6 +86,15 @@ export function inspectBpxImage(bytes, kind) {
   return first;
 }
 
+// The image checks word their errors for a chosen file. Reword them for the installed firmware.
+function installedApp(check) {
+  try { return check(); }
+  catch (error) {
+    const pro = /BPX PRO/.test(error.message);
+    throw new Error(pro ? '裝置上是 BPX PRO 的韌體。' : '裝置上的韌體無法識別為一代 BPX。', { cause: error });
+  }
+}
+
 export async function inspectBpxUsbDevice(read) {
   const layout = await inspectUsbDevicePartitions(read, 'BPX');
   if (!layout) return { blank: true, version: null };
@@ -95,9 +104,9 @@ export async function inspectBpxUsbDevice(read) {
   for (const [slot, { address, size }] of apps.entries()) {
     const header = await read(address, PREFIX_SIZE);
     if (erased(header)) continue;
-    const app = inspectHeader(header, size);
-    const displayVersion = checkBpxMarker(await read(address + DESCRIPTOR_OFFSET, app.size));
-    versions[slot] = displayVersion ?? app.version;
+    const app = installedApp(() => inspectHeader(header, size));
+    const descriptor = await read(address + DESCRIPTOR_OFFSET, app.size);
+    versions[slot] = installedApp(() => checkBpxMarker(descriptor)) ?? app.version;
     blank = false;
   }
   if (blank) return { blank, version: null };
