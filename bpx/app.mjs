@@ -1,6 +1,6 @@
 import { UNSUPPORTED_BROWSER_NOTICE } from '../connection-notice.mjs';
 import { SLOT_SIZE } from '../ota.mjs?v=20261215-usb-force';
-import { BPX_BLUETOOTH_DISABLED, BPX_PARAMETERS } from '../settings.mjs?v=20261216-bpx-usb-settings';
+import { BPX_BLUETOOTH_DISABLED, BPX_PARAMETERS } from '../settings.mjs?v=20261216-device-preview';
 import { requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261216-boot-logo';
 import {
   compareBpxVersions, findVersion, FULL_IMAGE_SIZE, inspectBpxImage, listBpxFirmware, loadBpxFirmware,
@@ -8,7 +8,7 @@ import {
 } from './firmware.mjs?v=20261216-boot-logo';
 import {
   connectBpxBluetooth, connectBpxUsbSettings, flashBpxUsb, requestBpxBluetooth,
-} from './transport.mjs?v=20261216-bpx-usb-settings';
+} from './transport.mjs?v=20261216-device-preview';
 import { collectElements, createSettingField, panelButtons, showMessage } from '../hub.mjs?v=20261216-unified-hub';
 
 const ui = collectElements([

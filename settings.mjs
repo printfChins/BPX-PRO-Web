@@ -6,8 +6,10 @@ export const USB_SETTINGS = Object.freeze({ identify: 0x30, read: 0x31, release:
 const command = {
   read: 1, stage: 2, save: 3, discard: 5,
   readPalette: 0x10, stagePalette: 0x11, savePalette: 0x12, discardPalette: 0x13,
-  readScene: 0x15, stageScene: 0x16, clearScene: 0x17,
+  readScene: 0x15, stageScene: 0x16, clearScene: 0x17, previewPalette: 0x18,
 };
+// 在裝置上預覽配色需要的韌體版本。
+export const PALETTE_PREVIEW_FIRST_VERSION = 'V1.2.0';
 const status = { ok: 0, pending: 1, saved: 2, badCommand: 5 };
 const settingsErrors = {
   3: '裝置拒絕了封包長度。', 4: '裝置的設定協定版本不相容。',
@@ -52,6 +54,8 @@ export class SettingsClient {
   #readOptional;
   #bpx;
   #sequence = crypto.getRandomValues(new Uint8Array(1))[0];
+  // 藍牙與 USB 一次只能等一筆回覆；預覽的定時命令和使用者操作依序送出。
+  #queue = Promise.resolve();
 
   constructor(exchangePacket, readOptional, { bpx = false } = {}) {
     this.#exchangePacket = exchangePacket;
@@ -73,10 +77,15 @@ export class SettingsClient {
   }
 
   #exchange(opcode, parameter = 0, value = 0, scene = 0) {
-    this.#sequence = this.#sequence % 255 + 1;
-    const packet = Uint8Array.of(0xc1, 1, opcode, this.#sequence, parameter, value & 255, value >> 8, scene);
-    const saving = opcode === command.save || opcode === command.savePalette;
-    return this.#exchangePacket(packet, saving);
+    const run = () => {
+      this.#sequence = this.#sequence % 255 + 1;
+      const packet = Uint8Array.of(0xc1, 1, opcode, this.#sequence, parameter, value & 255, value >> 8, scene);
+      const saving = opcode === command.save || opcode === command.savePalette;
+      return this.#exchangePacket(packet, saving);
+    };
+    const result = this.#queue.then(run, run);
+    this.#queue = result.catch(() => {});
+    return result;
   }
 
   async readSettings() {
@@ -181,21 +190,49 @@ export class SettingsClient {
   }
 
   async savePalette(changes, sceneChanges = []) {
-    for (const [id, value] of changes) {
-      if (!Number.isInteger(id) || id < 0 || id >= 255 || !Number.isInteger(value) || value < 0 || value > 0xffff) {
-        throw new Error('色號超出 RGB565 的範圍。');
-      }
-    }
-    const requests = changes.map(([id, value]) => [command.stagePalette, id, value]);
-    for (const { scene, role, value } of sceneChanges) {
-      if (!Number.isInteger(scene) || scene < 0 || scene >= 12 || !Number.isInteger(role) || role < 0 || role >= 127 ||
-          (value !== null && (!Number.isInteger(value) || value < 0 || value > 0xffff))) {
-        throw new Error('畫面色票超出支援的範圍。');
-      }
-      requests.push([value === null ? command.clearScene : command.stageScene, role, value ?? 0, scene]);
-    }
-    await this.#commit(requests, command.discardPalette, command.savePalette);
+    await this.#commit(paletteRequests(changes, sceneChanges), command.discardPalette, command.savePalette);
   }
+
+  // 以下用於在裝置上預覽：草稿逐筆暫存，確認後才儲存。
+  async stagePalette(changes, sceneChanges = []) {
+    for (const request of paletteRequests(changes, sceneChanges)) {
+      accept(await this.#exchange(...request), status.ok);
+    }
+  }
+
+  async previewPalette(enabled) {
+    const result = await this.#exchange(command.previewPalette, enabled ? 1 : 0);
+    if (result.getUint8(4) === status.badCommand) {
+      throw new Error(`裝置韌體需更新至 ${PALETTE_PREVIEW_FIRST_VERSION} 以上才能在裝置上預覽配色。`);
+    }
+    accept(result, status.ok);
+  }
+
+  // 捨棄裝置上的配色草稿；預覽中時裝置同時恢復已儲存的配色。
+  async discardPalette() {
+    accept(await this.#exchange(command.discardPalette), status.ok);
+  }
+
+  async commitPalette() {
+    accept(await this.#exchange(command.savePalette), status.saved);
+  }
+}
+
+function paletteRequests(changes, sceneChanges) {
+  for (const [id, value] of changes) {
+    if (!Number.isInteger(id) || id < 0 || id >= 255 || !Number.isInteger(value) || value < 0 || value > 0xffff) {
+      throw new Error('色號超出 RGB565 的範圍。');
+    }
+  }
+  const requests = changes.map(([id, value]) => [command.stagePalette, id, value]);
+  for (const { scene, role, value } of sceneChanges) {
+    if (!Number.isInteger(scene) || scene < 0 || scene >= 12 || !Number.isInteger(role) || role < 0 || role >= 127 ||
+        (value !== null && (!Number.isInteger(value) || value < 0 || value > 0xffff))) {
+      throw new Error('畫面色票超出支援的範圍。');
+    }
+    requests.push([value === null ? command.clearScene : command.stageScene, role, value ?? 0, scene]);
+  }
+  return requests;
 }
 
 export function isSettingsReply(result, packet, saving) {

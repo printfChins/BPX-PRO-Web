@@ -1,5 +1,5 @@
 import { crc32 } from './crc32.mjs';
-import { isSettingsReply, SettingsClient, USB_SETTINGS } from './settings.mjs?v=20261216-bpx-usb-settings';
+import { isSettingsReply, SettingsClient, USB_SETTINGS } from './settings.mjs?v=20261216-device-preview';
 
 const replyPattern = /^BPX1<([0-9a-f]{40})\r?$/i;
 // 開機畫面上傳：OTA v1 封包加上小端序 CRC-32，與設定指令共用同一條 USB 序列連線。

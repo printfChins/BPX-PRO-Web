@@ -42,6 +42,11 @@
       "sha256": "424d3a64365dfe978d422ecf75bae6e50ea58373eba2b1d12deccf3a9e6457b9"
     },
     {
+      "file": "BRD_BPX_OTA_V2.1.0.bin",
+      "kind": "ble",
+      "sha256": "4f79203daf77fa666b52c25f93c36122768808ada0ac3bb687664978a914eaef"
+    },
+    {
       "file": "BRD_BPX_USB_V1.2.bin",
       "kind": "usb",
       "sha256": "9fa43f16e5a5284052af6c9a103cfc46884a0a40316f5a3a4a0c4667a55015bb"
@@ -75,6 +80,11 @@
       "file": "BRD_BPX_USB_V2.0.1.bin",
       "kind": "usb",
       "sha256": "0741d915d527564f7fc2cffe5a833218f17ef3029605d349361d30e0ea6278ee"
+    },
+    {
+      "file": "BRD_BPX_USB_V2.1.0.bin",
+      "kind": "usb",
+      "sha256": "b505853458239c6a96e4cb1a8e8c3d362faa87cca42952a24e935a4c52f988bf"
     }
   ]
 }

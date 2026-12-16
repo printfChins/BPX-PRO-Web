@@ -1,6 +1,7 @@
 // BPX PRO 自訂開機畫面：檔案編碼與上傳。
 // 格式與 BPX_PRO_FW/main/brd_boot_logo_format.h 相同；上傳沿用 OTA v1 協定，
 // 指令碼加上 0x40 即為開機畫面通道，藍牙與 USB 共用同一套流程。
+// 再加上 0x20 為預覽通道：檔案只放在裝置 RAM 並在 TFT 循環播放，確認後才寫入 Flash。
 import { crc32 } from './crc32.mjs';
 import { md5 } from './md5.mjs';
 import { writeBleCommand } from './ble-write.mjs';
@@ -13,6 +14,7 @@ export const LOGO_MIN_FRAME_MS = 20;
 export const LOGO_MAX_FRAME_MS = 10000;
 export const LOGO_MAX_PLAY_MS = 8000;
 export const LOGO_FIRST_VERSION = 'V1.1.0';
+export const LOGO_PREVIEW_FIRST_VERSION = 'V1.2.0';
 
 const HEADER_SIZE = 32;
 const FRAME_HEADER_SIZE = 8;
@@ -126,6 +128,29 @@ export function encodeBootLogo(frames, { plays = 1 } = {}) {
   view.setUint32(16, size, true);
   view.setUint32(20, crc32(file.subarray(HEADER_SIZE), 0), true);
   return file;
+}
+
+// 檔案超過裝置可預覽的空間時，只保留放得下的前幾幀。幀資料只參照前一幀，截斷後仍是有效檔案。
+// 回傳 { file, frames, truncated }；連第一幀都放不下時回傳 null。
+export function fitBootLogo(file, capacity) {
+  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  const total = view.getUint16(10, true);
+  if (file.length <= capacity) return { file, frames: total, truncated: false };
+  let end = HEADER_SIZE;
+  let frames = 0;
+  while (frames < total) {
+    const next = end + FRAME_HEADER_SIZE + view.getUint32(end + 4, true);
+    if (next > capacity) break;
+    end = next;
+    frames++;
+  }
+  if (!frames) return null;
+  const fitted = file.slice(0, end);
+  const header = new DataView(fitted.buffer);
+  header.setUint16(10, frames, true);
+  header.setUint32(16, end - HEADER_SIZE, true);
+  header.setUint32(20, crc32(fitted.subarray(HEADER_SIZE), 0), true);
+  return { file: fitted, frames, truncated: true };
 }
 
 // 與韌體相同的解碼規則，供預覽與測試使用。回傳 { frames, plays }。
@@ -245,9 +270,11 @@ export function buildTimeline(delays, { start = 0, end = delays.length - 1, step
 // ---- 上傳 ----
 
 export const LOGO_CHANNEL = 0x40;
-const LOGO_OP = { INFO: 1, HASH: 2, BEGIN: 3, END: 4, ABORT: 5, SYNC: 6, ERASE: 7, DATA: 16 };
+export const LOGO_PREVIEW = 0x20;
+// 預覽通道的 7 結束預覽，8 把預覽中的檔案寫入 Flash。
+const LOGO_OP = { INFO: 1, HASH: 2, BEGIN: 3, END: 4, ABORT: 5, SYNC: 6, ERASE: 7, STOP: 7, COMMIT: 8, DATA: 16 };
 const PHASE = { IDLE: 0, RECEIVING: 1, COMPLETE: 2, ERROR: 3 };
-const FLAG = { CHARGING: 1, POWER: 2, READY: 4, BATCH: 8, INSTALLED: 0x10, DEDICATED: 0x20 };
+const FLAG = { CHARGING: 1, POWER: 2, READY: 4, BATCH: 8, INSTALLED: 0x10, DEDICATED: 0x20, PREVIEWING: 0x40 };
 const RETRIES = 3;
 const resultMessages = [
   '', '裝置拒絕了封包長度。', '裝置忙碌，請停止量測並等候設定或紀錄儲存完成。',
@@ -256,11 +283,16 @@ const resultMessages = [
   '裝置拒絕了開機畫面檔案。', 'Flash 寫入失敗。', '裝置驗證開機畫面失敗，請重試。',
   '裝置等待資料逾時，請重新開始。', '這版韌體不支援自訂開機畫面，請先更新韌體。',
 ];
+const previewMessages = {
+  4: '裝置記憶體不足，無法預覽這個開機畫面。', 5: '裝置上的預覽已結束，請重新預覽。',
+  8: '裝置記憶體不足，無法預覽這個開機畫面。', 9: '裝置驗證預覽檔案失敗，請重試。',
+  11: `這版韌體不支援在裝置上預覽，請更新至 ${LOGO_PREVIEW_FIRST_VERSION} 以上。`,
+};
 const RESULT = { BUSY: 2, POWER: 3, SIZE: 4, BAD_COMMAND: 11 };
 
 export class BootLogoError extends Error {
-  constructor(code) {
-    super(resultMessages[code] || `裝置回報開機畫面錯誤 ${code}。`);
+  constructor(code, preview = false) {
+    super((preview && previewMessages[code]) || resultMessages[code] || `裝置回報開機畫面錯誤 ${code}。`);
     this.name = 'BootLogoError';
     this.code = code;
   }
@@ -271,18 +303,19 @@ export function decodeLogoStatus(value) {
   const flags = value.getUint8(18);
   const phase = value.getUint8(3);
   return {
-    opcode: value.getUint8(0) & ~LOGO_CHANNEL, id: value.getUint8(1), result: value.getUint8(2), phase,
+    opcode: value.getUint8(0) & ~(LOGO_CHANNEL | LOGO_PREVIEW), preview: Boolean(value.getUint8(0) & LOGO_PREVIEW),
+    id: value.getUint8(1), result: value.getUint8(2), phase,
     offset: value.getUint32(4, true), total: value.getUint32(8, true), capacity: value.getUint32(12, true),
     maxData: value.getUint16(16, true), charging: Boolean(flags & FLAG.CHARGING),
     powerOkay: Boolean(flags & FLAG.POWER), ready: Boolean(flags & FLAG.READY) && phase !== PHASE.RECEIVING,
     batch: Boolean(flags & FLAG.BATCH), installed: Boolean(flags & FLAG.INSTALLED),
-    dedicated: Boolean(flags & FLAG.DEDICATED),
+    dedicated: Boolean(flags & FLAG.DEDICATED), previewing: Boolean(flags & FLAG.PREVIEWING),
   };
 }
 
-export function makeLogoPacket(opcode, id, payload = []) {
+export function makeLogoPacket(opcode, id, payload = [], channel = LOGO_CHANNEL) {
   const packet = new Uint8Array(2 + payload.length);
-  packet.set([opcode | LOGO_CHANNEL, id]);
+  packet.set([opcode | channel, id]);
   packet.set(payload, 2);
   return packet;
 }
@@ -301,16 +334,17 @@ export class BootLogoClient {
     return this.#id;
   }
 
-  async #command(opcode, id, payload = [], timeout = 1500) {
-    const packet = makeLogoPacket(opcode, id, payload);
+  async #command(opcode, id, payload = [], timeout = 1500, channel = LOGO_CHANNEL) {
+    const packet = makeLogoPacket(opcode, id, payload, channel);
+    const preview = channel !== LOGO_CHANNEL;
     for (let attempt = 0; attempt < RETRIES; attempt++) {
       const value = await this.#link.exchange(packet, timeout);
       const reply = decodeLogoStatus(value);
-      if (reply?.opcode !== opcode || reply.id !== id) {
+      if (reply?.opcode !== opcode || reply.id !== id || reply.preview !== preview) {
         if (value === null) continue;
         throw new Error('裝置回覆與開機畫面協定不相容。');
       }
-      if (reply.result !== 0) throw new BootLogoError(reply.result);
+      if (reply.result !== 0) throw new BootLogoError(reply.result, preview);
       return reply;
     }
     throw new DOMException('等待裝置回覆逾時，請靠近裝置或重新連線後重試。', 'TimeoutError');
@@ -331,40 +365,78 @@ export class BootLogoClient {
     return this.#command(LOGO_OP.ERASE, this.#nextId());
   }
 
-  async upload(file, { signal, onProgress = () => {}, onStage = () => {} } = {}) {
-    signal?.throwIfAborted();
+  // 預覽通道的狀態；舊版韌體不支援時回傳 null。capacity 是裝置目前可預覽的檔案大小。
+  async previewInfo() {
+    try {
+      return await this.#command(LOGO_OP.INFO, this.#nextId(), [], 1500, LOGO_CHANNEL | LOGO_PREVIEW);
+    } catch (error) {
+      if (error instanceof BootLogoError && error.code === RESULT.BAD_COMMAND) return null;
+      throw error;
+    }
+  }
+
+  async upload(file, options = {}) {
     const info = await this.info();
     if (!info) throw new BootLogoError(RESULT.BAD_COMMAND);
-    if (!info.powerOkay) throw new BootLogoError(RESULT.POWER);
-    if (!info.ready) throw new BootLogoError(RESULT.BUSY);
-    if (file.length > info.capacity) throw new BootLogoError(RESULT.SIZE);
+    return this.#transfer(file, info, LOGO_CHANNEL, options);
+  }
+
+  // 傳到裝置 RAM 並在 TFT 循環播放，不寫入 Flash。
+  async preview(file, options = {}) {
+    const info = await this.previewInfo();
+    if (!info) throw new BootLogoError(RESULT.BAD_COMMAND, true);
+    return this.#transfer(file, info, LOGO_CHANNEL | LOGO_PREVIEW, options);
+  }
+
+  // 把預覽中的檔案寫入 Flash；成功後裝置結束預覽。
+  async commitPreview() {
+    try {
+      return await this.#command(LOGO_OP.COMMIT, this.#nextId(), [], 15000, LOGO_CHANNEL | LOGO_PREVIEW);
+    } catch (error) {
+      // 寫入 Flash 的錯誤沿用一般寫入的說明。
+      if (error instanceof BootLogoError && error.code !== 5) throw new BootLogoError(error.code);
+      throw error;
+    }
+  }
+
+  async stopPreview() {
+    return this.#command(LOGO_OP.STOP, this.#nextId(), [], 1500, LOGO_CHANNEL | LOGO_PREVIEW);
+  }
+
+  async #transfer(file, info, channel, { signal, onProgress = () => {}, onStage = () => {} } = {}) {
+    signal?.throwIfAborted();
+    const preview = channel !== LOGO_CHANNEL;
+    if (!info.powerOkay) throw new BootLogoError(RESULT.POWER, preview);
+    if (!info.ready) throw new BootLogoError(RESULT.BUSY, preview);
+    if (file.length > info.capacity) throw new BootLogoError(RESULT.SIZE, preview);
     const id = this.#nextId();
     const size = new Uint8Array(4);
     new DataView(size.buffer).setUint32(0, file.length, true);
+    const command = (opcode, payload, timeout) => this.#command(opcode, id, payload, timeout, channel);
     let submitted = false;
     try {
-      await this.#command(LOGO_OP.HASH, id, md5(file));
+      await command(LOGO_OP.HASH, md5(file));
       signal?.throwIfAborted();
       onStage('erasing');
-      await this.#command(LOGO_OP.BEGIN, id, size, 4000);
+      await command(LOGO_OP.BEGIN, size, 4000);
       onStage('transferring');
-      await this.#sendWindows(id, file, signal, onProgress);
+      await this.#sendWindows(command, id, channel, file, signal, onProgress);
       signal?.throwIfAborted();
       onStage('verifying');
       submitted = true;
-      const reply = await this.#command(LOGO_OP.END, id, [], 6000);
+      const reply = await command(LOGO_OP.END, [], 6000);
       if (reply.phase !== PHASE.COMPLETE || reply.offset !== file.length) throw new Error('裝置未回報寫入完成。');
       return reply;
     } catch (error) {
       if (!submitted || error instanceof BootLogoError) {
-        await this.#command(LOGO_OP.ABORT, id).catch(() => {});
+        await command(LOGO_OP.ABORT).catch(() => {});
       }
       throw error;
     }
   }
 
-  async #sendWindows(id, file, signal, onProgress) {
-    let reply = await this.#command(LOGO_OP.SYNC, id);
+  async #sendWindows(command, id, channel, file, signal, onProgress) {
+    let reply = await command(LOGO_OP.SYNC);
     let offset = this.#confirm(reply, 0, 0, file.length);
     let stalled = 0;
     const payload = Math.min(240, reply.maxData || 240, this.#link.maxData ?? 240);
@@ -375,14 +447,14 @@ export class BootLogoClient {
         signal?.throwIfAborted();
         const end = Math.min(sent + payload, file.length);
         const packet = new Uint8Array(6 + end - sent);
-        packet.set([LOGO_OP.DATA | LOGO_CHANNEL, id]);
+        packet.set([LOGO_OP.DATA | channel, id]);
         new DataView(packet.buffer).setUint32(2, sent, true);
         packet.set(file.subarray(sent, end), 6);
         await this.#link.send(packet);
         sent = end;
       }
       signal?.throwIfAborted();
-      reply = await this.#command(LOGO_OP.SYNC, id, [], 4000);
+      reply = await command(LOGO_OP.SYNC, [], 4000);
       const next = this.#confirm(reply, offset, sent, file.length);
       if (next === offset) {
         if (++stalled >= RETRIES) throw new Error('裝置未確認收到資料，請重新連線後重試。');
@@ -423,10 +495,8 @@ export async function connectBleLogoLink(device) {
     maxData: 240,
     async exchange(packet, timeout) {
       requireConnection();
-      const matches = value => {
-        const reply = decodeLogoStatus(value);
-        return reply && (reply.opcode | LOGO_CHANNEL) === packet[0] && reply.id === packet[1];
-      };
+      const matches = value => decodeLogoStatus(value) !== null && value.getUint8(0) === packet[0] &&
+        value.getUint8(1) === packet[1];
       let receive;
       let timer;
       const notified = new Promise(resolve => { receive = resolve; });
@@ -435,7 +505,7 @@ export async function connectBleLogoLink(device) {
       status.addEventListener('characteristicvaluechanged', onValue);
       device.addEventListener('gattserverdisconnected', onDisconnect);
       try {
-        await writeBleCommand(packet[0] === (LOGO_OP.DATA | LOGO_CHANNEL) ? data : control, packet);
+        await writeBleCommand((packet[0] & ~(LOGO_CHANNEL | LOGO_PREVIEW)) === LOGO_OP.DATA ? data : control, packet);
         const deadline = new Promise(resolve => { timer = setTimeout(resolve, timeout); });
         const value = await Promise.race([notified, deadline]);
         if (value) return value;

@@ -3,27 +3,33 @@ import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs?v=20261215-usb-fo
 import {
   connectUsbDevice, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported,
 } from './usb.mjs?v=20261216-boot-logo';
-import { connectUsbConfiguration } from './usb-settings.mjs?v=20261216-bpx-usb-settings';
+import { connectUsbConfiguration } from './usb-settings.mjs?v=20261216-device-preview';
 import { firmwareUpdateState, loadReleaseApplication } from './release.mjs?v=20261216-boot-logo';
-import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs?v=20261216-bpx-usb-settings';
+import {
+  PALETTE_PREVIEW_FIRST_VERSION, PARAMETERS, SETTINGS_SERVICE, SettingsClient,
+} from './settings.mjs?v=20261216-device-preview';
 import { PALETTE_COLORS, PALETTE_SCHEMA } from './palette.mjs';
-import { createPaletteEditor } from './palette-editor.mjs';
+import { createPaletteEditor } from './palette-editor.mjs?v=20261216-device-preview';
+import { PalettePreview } from './palette-preview.mjs?v=20261216-device-preview';
 import { TFT_PREVIEW_FRAMES } from './tft-preview-frames.mjs';
-import { BootLogoClient, connectBleLogoLink, LOGO_FIRST_VERSION } from './boot-logo.mjs';
-import { createBootLogoEditor } from './boot-logo-editor.mjs';
+import {
+  BootLogoClient, connectBleLogoLink, LOGO_FIRST_VERSION, LOGO_PREVIEW_FIRST_VERSION,
+} from './boot-logo.mjs?v=20261216-device-preview';
+import { createBootLogoEditor } from './boot-logo-editor.mjs?v=20261216-device-preview';
+import { LogoPreview } from './logo-preview.mjs?v=20261216-device-preview';
 import { collectElements, createSettingField, panelButtons, showMessage, showPanel } from './hub.mjs?v=20261216-unified-hub';
 
 const ui = collectElements([
   'connect-ble', 'connect-usb', 'connection-status', 'device-name', 'device-transport',
   'device-version', 'latest-version', 'firmware-message', 'update-firmware', 'cancel-update',
   'update-progress', 'progress-text', 'progress-region', 'notice', 'tft-preview', 'palette-fields',
-  'palette-form', 'palette-save', 'palette-defaults', 'palette-status', 'settings-form',
+  'palette-form', 'palette-save', 'palette-defaults', 'palette-status', 'palette-preview', 'settings-form',
   'settings-status', 'settings-save', 'settings-fields',
   'device-picker', 'device-workspace', 'hub-views', 'back-to-connect', 'retry-usb', 'inspect-usb-firmware',
   'preview-scene', 'palette-download', 'palette-upload', 'palette-import',
   'flash-firmware', 'cancel-flash', 'flash-progress', 'flash-progress-region', 'flash-status',
   'panel-logo', 'logo-form', 'logo-save', 'logo-restore', 'logo-reset', 'logo-status', 'logo-progress',
-  'logo-progress-region', 'logo-size', 'logo-duration', 'logo-device', 'logo-usage',
+  'logo-progress-region', 'logo-size', 'logo-duration', 'logo-device', 'logo-usage', 'logo-preview',
 ]);
 const bluetoothReady = isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const usbReady = isSecureContext && usbSupported();
@@ -56,8 +62,16 @@ function makeSettingField(parameter) {
 }
 
 const settingsInputs = new Map(PARAMETERS.map(parameter => [parameter.id, makeSettingField(parameter)]));
-const palette = createPaletteEditor(ui['tft-preview'], ui['palette-fields'], render);
-const bootLogo = createBootLogoEditor(ui['panel-logo'], { onChange: render });
+const palette = createPaletteEditor(ui['tft-preview'], ui['palette-fields'], () => {
+  render();
+  updatePalettePreview();
+});
+const bootLogo = createBootLogoEditor(ui['panel-logo'], {
+  onChange() {
+    render();
+    updateLogoPreview();
+  },
+});
 const formatBytes = bytes => bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
 
 function selectPanel(panel) {
@@ -77,6 +91,11 @@ function logoReady(current) {
   return isConnected(current) && current.logoState === 'ready' && !current.finished;
 }
 
+function supports(current, version) {
+  const support = firmwareUpdateState(current?.installed, version);
+  return support === 'current' || support === 'ahead';
+}
+
 function logoDeviceLabel(current) {
   if (!isConnected(current)) return '未連線';
   if (current.logoState === 'ready') {
@@ -92,9 +111,17 @@ function renderBootLogo(current) {
   const capacity = ready ? current.logoInfo.capacity : 0;
   const size = summary?.size ?? null;
   const tooLarge = size !== null && capacity > 0 && size > capacity;
+  const previewing = Boolean(current?.logoPreview?.active);
   bootLogo.setBusy(Boolean(busy));
   ui['logo-save'].disabled = !ready || Boolean(busy) || size === null || tooLarge;
   ui['logo-restore'].disabled = !ready || Boolean(busy) || !current.logoInfo.installed;
+  ui['logo-preview'].hidden = !ready;
+  ui['logo-preview'].disabled = Boolean(busy) || !supports(current, LOGO_PREVIEW_FIRST_VERSION) ||
+    (!previewing && size === null);
+  ui['logo-preview'].textContent = previewing ? '結束裝置預覽' : '在裝置上預覽';
+  ui['logo-preview'].setAttribute('aria-pressed', String(previewing));
+  ui['logo-preview'].title = ready && !supports(current, LOGO_PREVIEW_FIRST_VERSION) ?
+    `需 ${LOGO_PREVIEW_FIRST_VERSION} 以上韌體` : '';
   ui['logo-size'].textContent = !summary ? '—' : size === null ? '壓縮中…' :
     formatBytes(size) + (tooLarge ? `（超出可用的 ${formatBytes(capacity)}）` : '');
   ui['logo-size'].dataset.tone = tooLarge ? 'error' : '';
@@ -162,6 +189,14 @@ function render() {
   ui['palette-save'].disabled = !configurable || !current.paletteAvailable || Boolean(busy) ||
     !palette.valid() || (palette.changes().length === 0 && palette.sceneChanges().length === 0);
   ui['palette-defaults'].disabled = Boolean(busy);
+  const palettePreviewing = Boolean(current?.palettePreview?.active);
+  ui['palette-preview'].hidden = !configurable || !current.paletteAvailable;
+  ui['palette-preview'].disabled = Boolean(busy) || !supports(current, PALETTE_PREVIEW_FIRST_VERSION) ||
+    (!palettePreviewing && !palette.valid());
+  ui['palette-preview'].textContent = palettePreviewing ? '結束裝置預覽' : '在裝置上預覽';
+  ui['palette-preview'].setAttribute('aria-pressed', String(palettePreviewing));
+  ui['palette-preview'].title = configurable && !supports(current, PALETTE_PREVIEW_FIRST_VERSION) ?
+    `需 ${PALETTE_PREVIEW_FIRST_VERSION} 以上韌體` : '';
   ui['palette-download'].disabled = Boolean(busy) || !palette.valid();
   ui['palette-upload'].disabled = Boolean(busy);
   palette.setBusy(Boolean(busy));
@@ -190,8 +225,14 @@ function showDisconnectedSettings() {
     `選擇圖片或 GIF 開始編輯。連線 ${LOGO_FIRST_VERSION} 以上的 BPX PRO 後即可寫入裝置。`);
 }
 
+function endPreviews(current) {
+  current.palettePreview?.dispose();
+  current.logoPreview?.dispose();
+}
+
 async function closeConnection(current, keepSummary = false) {
   if (connection === current && !keepSummary) connection = undefined;
+  endPreviews(current);
   current.unlisten?.();
   current.releaseAbort?.abort();
   current.detached = true;
@@ -205,6 +246,7 @@ function watchConnection(current, source, eventType) {
   const disconnected = () => {
     if (current !== connection || current.detached) return;
     current.detached = true;
+    endPreviews(current);
     current.releaseAbort?.abort();
     if (busy?.kind === 'updating') {
       if (progressStage === 'preparing') updateAbort?.abort(new Error('更新前裝置已中斷連線。'));
@@ -299,6 +341,66 @@ async function readConfiguration(current) {
   render();
 }
 
+// ---- 在裝置上預覽配色 ----
+
+function canPreviewPalette(current) {
+  return isConnected(current) && current.configuration && current.paletteAvailable && !current.finished &&
+    supports(current, PALETTE_PREVIEW_FIRST_VERSION);
+}
+
+function palettePreviewOf(current) {
+  current.palettePreview ??= new PalettePreview(current.configuration, {
+    onLost(error) {
+      if (connection !== current || current.detached) return;
+      message('palette-status', `裝置預覽已結束，裝置恢復已儲存的配色。 ${error.message}`, 'error');
+      render();
+    },
+  });
+  return current.palettePreview;
+}
+
+function updatePalettePreview() {
+  const preview = connection?.palettePreview;
+  if (!preview?.active || !palette.valid()) return;
+  preview.update(palette.snapshot()).catch(() => {});
+}
+
+async function startPalettePreview(current, done) {
+  busy = { kind: 'palette-preview' };
+  message('palette-status', '正在把配色傳到裝置…');
+  render();
+  try {
+    await palettePreviewOf(current).start(palette.baseline(), palette.snapshot());
+    message('palette-status', done ?? '裝置正在預覽配色，調整會即時顯示。按「儲存到裝置」保留，或「結束裝置預覽」還原。',
+      'success');
+  } catch (error) {
+    if (connection === current && !current.detached) message('palette-status', `無法在裝置上預覽。 ${error.message}`, 'error');
+  } finally {
+    busy = undefined;
+    render();
+  }
+}
+
+async function togglePalettePreview() {
+  const current = connection;
+  if (busy || !canPreviewPalette(current) || !palette.valid()) return;
+  if (!current.palettePreview?.active) {
+    await startPalettePreview(current);
+    return;
+  }
+  busy = { kind: 'palette-preview' };
+  render();
+  try {
+    await current.palettePreview.stop();
+    message('palette-status', '已結束裝置預覽，裝置恢復已儲存的配色。網頁上的調整仍保留，可再預覽或儲存。');
+  } catch (error) {
+    if (connection === current && !current.detached) message('palette-status', error.message, 'error');
+  } finally {
+    busy = undefined;
+    render();
+  }
+}
+
 async function syncPalette(current) {
   const colors = await current.configuration.readPalette(PALETTE_COLORS.length, PALETTE_SCHEMA);
   const overrides = colors ? await current.configuration.readPaletteOverrides(TFT_PREVIEW_FRAMES.length) : null;
@@ -364,6 +466,62 @@ async function refreshBootLogo(current) {
   }
 }
 
+// ---- 在裝置上預覽開機畫面 ----
+
+function logoPreviewStatus(shown) {
+  const total = shown.source.length;
+  return shown.truncated ?
+    `裝置記憶體只放得下前 ${shown.frames} 幀，預覽只播放這些幀。寫入裝置時仍會寫入完整動畫（${formatBytes(total)}）。` :
+    '裝置正在預覽開機畫面，調整會即時更新。按「寫入裝置」保留，或「結束裝置預覽」還原。';
+}
+
+function logoPreviewOf(current) {
+  current.logoPreview ??= new LogoPreview(current.logo, {
+    onUpdate(shown) {
+      if (connection !== current || current.detached || busy?.kind === 'logo') return;
+      message('logo-status', logoPreviewStatus(shown), shown.truncated ? 'warning' : 'success');
+      render();
+    },
+    onLost(error) {
+      if (connection !== current || current.detached) return;
+      message('logo-status', `裝置預覽已結束。 ${error.message}`, 'error');
+      render();
+    },
+  });
+  return current.logoPreview;
+}
+
+function updateLogoPreview() {
+  const preview = connection?.logoPreview;
+  if (!preview?.active || bootLogo.summary()?.size == null) return;
+  preview.update(bootLogo.build().file).catch(() => {});
+}
+
+async function toggleLogoPreview() {
+  const current = connection;
+  if (busy || !logoReady(current) || !supports(current, LOGO_PREVIEW_FIRST_VERSION)) return;
+  const preview = logoPreviewOf(current);
+  const starting = !preview.active;
+  const built = starting ? bootLogo.build() : null;
+  if (starting && !built) return;
+  busy = { kind: 'logo-preview' };
+  message('logo-status', starting ? '正在把開機畫面傳到裝置預覽…' : '正在結束裝置預覽…');
+  render();
+  try {
+    if (starting) {
+      await preview.start(built.file);
+    } else {
+      await preview.stop();
+      message('logo-status', '已結束裝置預覽，裝置回到一般畫面。網頁上的調整仍保留。');
+    }
+  } catch (error) {
+    if (connection === current && !current.detached) message('logo-status', `無法在裝置上預覽。 ${error.message}`, 'error');
+  } finally {
+    busy = undefined;
+    render();
+  }
+}
+
 async function saveBootLogo() {
   const current = connection;
   if (busy || !logoReady(current) || !bootLogo.hasImage()) return;
@@ -371,6 +529,8 @@ async function saveBootLogo() {
   if (!built || built.file.length > current.logoInfo.capacity) return;
   busy = { kind: 'logo' };
   let erased = false;
+  let committing = false;
+  const wasInstalled = current.logoInfo.installed;
   const progress = ui['logo-progress'];
   progress.value = 0;
   ui['logo-progress-region'].hidden = false;
@@ -378,6 +538,17 @@ async function saveBootLogo() {
   message('logo-status', '正在確認裝置狀態…');
   render();
   try {
+    if (current.logoPreview?.active) {
+      message('logo-status', '正在把預覽中的開機畫面寫入裝置…');
+      committing = true;
+      if (await current.logoPreview.save(built.file)) {
+        progress.value = 100;
+        await refreshBootLogo(current);
+        message('logo-status', '開機畫面已寫入裝置，下次開機時顯示。', 'success');
+        return;
+      }
+      committing = false;
+    }
     await current.logo.upload(built.file, {
       onStage(stage) {
         if (stage === 'erasing') erased = true;
@@ -396,9 +567,11 @@ async function saveBootLogo() {
     message('logo-status', '開機畫面已寫入裝置，下次開機時顯示。', 'success');
   } catch (error) {
     if (connection === current && !current.detached) {
-      const fallback = erased ? ' 原本的自訂畫面已清除，裝置暫時會顯示預設開機畫面。' : '';
-      message('logo-status', `寫入失敗。 ${error.message}${fallback}`, 'error');
       await refreshBootLogo(current);
+      // 寫入預覽檔案時，裝置只在開始寫入 Flash 後才清除舊畫面。
+      const cleared = erased || (committing && wasInstalled && !current.logoInfo.installed);
+      const fallback = cleared ? ' 原本的自訂畫面已清除，裝置暫時會顯示預設開機畫面。' : '';
+      message('logo-status', `寫入失敗。 ${error.message}${fallback}`, 'error');
     } else {
       message('notice', '寫入開機畫面時裝置已中斷連線。重新連線後請再寫入一次。', 'error');
     }
@@ -418,6 +591,7 @@ async function restoreBootLogo() {
   message('logo-status', '正在恢復預設開機畫面…');
   render();
   try {
+    await current.logoPreview?.stop();
     await current.logo.erase();
     await refreshBootLogo(current);
     message('logo-status', '已恢復預設開機畫面。', 'success');
@@ -682,7 +856,8 @@ async function saveConfiguration(kind) {
   render();
   let saved = false;
   try {
-    if (editingPalette) await current.configuration.savePalette(changes, sceneChanges);
+    if (editingPalette && current.palettePreview?.active) await current.palettePreview.save(palette.snapshot());
+    else if (editingPalette) await current.configuration.savePalette(changes, sceneChanges);
     else await current.configuration.saveParameters(changes);
     saved = true;
     message(statusId, '已儲存到裝置。', 'success');
@@ -743,9 +918,12 @@ ui['update-firmware'].addEventListener('click', updateFirmware);
 ui['cancel-update'].addEventListener('click', () => { updateAbort?.abort(); render(); });
 ui['palette-defaults'].addEventListener('click', () => {
   palette.reset();
-  message('palette-status', '預設色票已載入預覽，可儲存到裝置。');
+  message('palette-status', connection?.palettePreview?.active ? '裝置正在預覽預設色票，可儲存到裝置。' :
+    '預設色票已載入預覽，可儲存到裝置。');
   render();
+  updatePalettePreview();
 });
+ui['palette-preview'].addEventListener('click', togglePalettePreview);
 ui['palette-download'].addEventListener('click', () => {
   if (busy || !palette.valid()) return;
   const url = URL.createObjectURL(new Blob([palette.exportFile()], { type: 'application/json' }));
@@ -769,7 +947,13 @@ ui['palette-import'].addEventListener('change', async () => {
     const text = await file.text();
     if (busy || connection !== current || current?.detached) return;
     palette.importFile(text);
-    message('palette-status', '已匯入配色到預覽。確認後可儲存到裝置。', 'success');
+    if (current?.palettePreview?.active) {
+      message('palette-status', '已匯入配色，裝置正在預覽。確認後按「儲存到裝置」，或「結束裝置預覽」還原。', 'success');
+    } else if (canPreviewPalette(current) && palette.valid()) {
+      await startPalettePreview(current, '已匯入配色，裝置正在預覽。確認後按「儲存到裝置」，或「結束裝置預覽」還原。');
+    } else {
+      message('palette-status', '已匯入配色到預覽。確認後可儲存到裝置。', 'success');
+    }
   } catch (error) {
     if (connection === current) message('palette-status', error.message, 'error');
   }
@@ -778,6 +962,7 @@ ui['palette-form'].addEventListener('submit', event => { event.preventDefault();
 ui['settings-form'].addEventListener('submit', event => { event.preventDefault(); saveConfiguration('settings'); });
 ui['logo-form'].addEventListener('submit', event => { event.preventDefault(); saveBootLogo(); });
 ui['logo-restore'].addEventListener('click', restoreBootLogo);
+ui['logo-preview'].addEventListener('click', toggleLogoPreview);
 ui['logo-reset'].addEventListener('click', () => {
   bootLogo.reset();
   message('logo-status', '已重設構圖與色彩調整。');

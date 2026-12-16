@@ -9,7 +9,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css?v=20261216-boot-logo">
   <script type="module" src="./products.mjs?v=20261216-unified-hub"></script>
-  <script type="module" src="./app.mjs?v=20261216-bpx-usb-settings"></script>
+  <script type="module" src="./app.mjs?v=20261216-device-preview"></script>
 </head>
 <body>
   <main class="shell">
@@ -30,7 +30,7 @@
           <h2 id="connect-title">BPX PRO</h2>
           <div class="product-links">
             <a href="https://printfchins.github.io/BPX-PRO-MANUAL/" target="_blank" rel="noopener" aria-label="BPX PRO 說明書">說明書</a>&emsp;
-            <a href="./bpx/?v=20261216-bpx-usb-settings">一代 BPX 連線</a>
+            <a href="./bpx/?v=20261216-device-preview">一代 BPX 連線</a>
           </div>
         </div>
         <img class="launcher-display" src="./assets/bpx-pro-outline.svg" width="376" height="310" alt="BPX PRO 產品正面線稿">
@@ -260,6 +260,7 @@
                 </div>
                 <div class="actions">
                   <button class="button secondary" id="palette-defaults" type="button">恢復預設配色</button>
+                  <button class="button secondary" id="palette-preview" type="button" aria-pressed="false" hidden>在裝置上預覽</button>
                   <button class="button primary" id="palette-save" type="submit" disabled>儲存到裝置</button>
                 </div>
               </footer>
@@ -403,6 +404,7 @@
                   <button class="button secondary" id="logo-restore" type="button" disabled>恢復預設開機畫面</button>
                 </div>
                 <div class="actions">
+                  <button class="button secondary" id="logo-preview" type="button" aria-pressed="false" hidden>在裝置上預覽</button>
                   <button class="button primary" id="logo-save" type="submit" disabled>寫入裝置</button>
                 </div>
               </footer>

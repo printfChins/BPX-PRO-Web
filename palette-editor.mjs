@@ -50,6 +50,16 @@ function readPaletteFile(text) {
   return { colors: Uint16Array.from(file.colors), overrides };
 }
 
+// 從裝置目前的草稿 from 變成 to 所需的暫存命令；to 沒有的畫面色票以 null 表示清除。
+export function diffPaletteStates(from, to) {
+  const changes = PALETTE_COLORS.filter(({ id }) => from.colors[id] !== to.colors[id]).map(({ id }) => [id, to.colors[id]]);
+  const keys = new Set([...from.overrides.keys(), ...to.overrides.keys()]);
+  const sceneChanges = [...keys].sort((a, b) => a - b)
+    .filter(key => from.overrides.get(key) !== to.overrides.get(key))
+    .map(key => overrideEntry(key, to.overrides.get(key) ?? null));
+  return { changes, sceneChanges };
+}
+
 export function createPaletteDraft() {
   let original = defaults();
   let draft = original.slice();
@@ -79,6 +89,9 @@ export function createPaletteDraft() {
         .map(key => overrideEntry(key, draftOverrides.get(key) ?? null));
     },
     supportsOverrides() { return originalOverrides !== null; },
+    // 完整的配色狀態，供裝置預覽比對差異。baseline 是裝置上已儲存的配色。
+    snapshot() { return { colors: draft.slice(), overrides: new Map(draftOverrides) }; },
+    baseline() { return { colors: original.slice(), overrides: new Map(originalOverrides ?? []) }; },
     isLinked(scene, role) { return !draftOverrides.has(overrideKey(scene, role)); },
     value(scene, role) { return draftOverrides.get(overrideKey(scene, role)) ?? draft[role]; },
     edit(scene, role, value) {
@@ -343,6 +356,8 @@ export function createPaletteEditor(canvas, container, onChange) {
     reset() { palette.reset(); syncHex(); refresh(); },
     changes: palette.changes,
     sceneChanges: palette.sceneChanges,
+    snapshot: palette.snapshot,
+    baseline: palette.baseline,
     exportFile: palette.exportFile,
     importFile(text) { palette.importFile(text); syncHex(); refresh(); onChange(); },
     setBusy(next) { busy = next; syncControls(); },

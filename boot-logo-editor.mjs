@@ -2,7 +2,7 @@
 import { decodeGif, inspectGif, isGif } from './gif-decoder.mjs';
 import {
   adjustToRgb565, buildTimeline, encodeBootLogo, LOGO_HEIGHT, LOGO_MAX_PLAY_MS, LOGO_WIDTH, rgb565ToRgba,
-} from './boot-logo.mjs';
+} from './boot-logo.mjs?v=20261216-device-preview';
 
 const MAX_FILE_BYTES = 30 * 1024 * 1024;
 const MAX_GIF_FRAMES = 600;
