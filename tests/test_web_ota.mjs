@@ -225,6 +225,59 @@ test('BLE reads the installed firmware version and identifies tagged releases wi
   assert.equal(legacy.firmwareVersion, null);
 });
 
+test('early PRO firmware without a version can still be updated, whichever way the browser reports it', async () => {
+  // Bluefy 回報缺少的特徵時只丟出一般 Error。
+  const bridged = peripheral();
+  const service = await bridged.device.gatt.getPrimaryService('c7570010-9040-4c7b-87b1-086ef858ace7');
+  bridged.device.gatt.getPrimaryService = async () => ({
+    async getCharacteristic(uuid) {
+      if (uuid.startsWith('c7570015')) throw new Error('Characteristic not found');
+      return service.getCharacteristic(uuid);
+    },
+  });
+  const client = await OtaClient.connect(bridged.device);
+  assert.equal(client.firmwareVersion, null);
+  assert.equal((await client.update(appImage())).phase, 2);
+  assert.deepEqual(bridged.received, [...appImage()]);
+
+  // 有完整特徵清單時不探測版本特徵。
+  const listed = peripheral();
+  const listedService = await listed.device.gatt.getPrimaryService('c7570010-9040-4c7b-87b1-086ef858ace7');
+  const probed = [];
+  listed.device.gatt.getPrimaryService = async () => ({
+    async getCharacteristic(uuid) {
+      probed.push(uuid.slice(0, 8));
+      return listedService.getCharacteristic(uuid);
+    },
+    async getCharacteristics() {
+      return Promise.all(['c7570011', 'c7570012', 'c7570013', 'c7570014'].map(async id =>
+        Object.assign(await listedService.getCharacteristic(id), { uuid: `${id}-9040-4C7B-87B1-086EF858ACE7` })));
+    },
+  });
+  assert.equal((await OtaClient.connect(listed.device)).firmwareVersion, null);
+  assert.deepEqual(probed, []);
+
+  // 空白或不是版本號的內容視為沒有版本。
+  for (const version of ['', '\0\0\0', 'unknown']) {
+    assert.equal((await OtaClient.connect(peripheral({ version }).device)).firmwareVersion, null);
+  }
+  assert.equal((await OtaClient.connect(peripheral({ version: 'V1.0.3\0' }).device)).firmwareVersion, 'V1.0.3');
+});
+
+test('other characteristic errors still stop the connection before any OTA command', async () => {
+  const { device, commands } = peripheral();
+  const service = await device.gatt.getPrimaryService('c7570010-9040-4c7b-87b1-086ef858ace7');
+  device.gatt.getPrimaryService = async () => ({
+    async getCharacteristic(uuid) {
+      if (uuid.startsWith('c7570015')) throw new DOMException('Access denied', 'SecurityError');
+      return service.getCharacteristic(uuid);
+    },
+  });
+  await assert.rejects(OtaClient.connect(device), /Access denied/);
+  assert.equal(device.gatt.connected, false);
+  assert.deepEqual(commands, []);
+});
+
 test('batched transfer resends from the confirmed offset and reads a lost END notification', async () => {
   const image = appImage();
   const { device, commands, received } = peripheral({ dropOffset: 28, dropNotification: 4 });

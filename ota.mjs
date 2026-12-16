@@ -58,13 +58,28 @@ export function inspectFirmware(bytes) {
   return { version: field(48), target };
 }
 
-async function readDeviceTarget(service) {
-  let characteristic;
+// Chrome 以 NotFoundError 表示特徵不存在；Bluefy 等橋接瀏覽器只丟出一般 Error。
+function isMissing(error) {
+  return error?.name === 'NotFoundError' ||
+    (error?.name === 'Error' && /\bcharacteristic\b.*\bnot found\b/i.test(error.message));
+}
+
+// 有完整特徵清單時直接查表，不探測早期韌體沒有的特徵。
+async function findCharacteristic(service, channels, id) {
+  if (channels) return channels.get(id) ?? null;
   try {
-    characteristic = await service.getCharacteristic(TARGET);
+    return await service.getCharacteristic(id);
   } catch (error) {
-    if (error.name !== 'NotFoundError') throw error;
-    throw new Error('裝置未提供 BPX PRO 型號識別。已確認是 BPX PRO 的舊裝置請先使用 USB 更新。', { cause: error });
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
+
+async function readDeviceTarget(service, channels) {
+  // 型號是更新的前提，清單裡沒有時仍直接確認一次。
+  const characteristic = channels?.get(TARGET) ?? await findCharacteristic(service, null, TARGET);
+  if (!characteristic) {
+    throw new Error('裝置未提供 BPX PRO 型號識別。已確認是 BPX PRO 的舊裝置請先使用 USB 更新。');
   }
   const target = new TextDecoder().decode(await characteristic.readValue());
   if (target === BPX_TARGET) throw new Error('這是一代 BPX，請改用一代 BPX 頁面。');
@@ -72,20 +87,19 @@ async function readDeviceTarget(service) {
   return target;
 }
 
-async function readFirmwareVersion(service) {
-  let characteristic;
-  try {
-    characteristic = await service.getCharacteristic(VERSION);
-  } catch (error) {
-    if (error.name === 'NotFoundError') return null;
-    throw error;
-  }
-  return new TextDecoder().decode(await characteristic.readValue()).trim();
+// 早期韌體沒有版本特徵，或內容不是版本號時回傳 null，由網站當作已知的舊版處理。
+async function readFirmwareVersion(service, channels) {
+  const characteristic = await findCharacteristic(service, channels, VERSION);
+  if (!characteristic) return null;
+  const version = new TextDecoder().decode(await characteristic.readValue()).replace(/\0+$/, '').trim();
+  return /^v?\d+\.\d+\.\d+$/i.test(version) ? version : null;
 }
 
 async function readProIdentity({ service }) {
-  const target = await readDeviceTarget(service);
-  return { target, version: await readFirmwareVersion(service) };
+  // 清單讀取失敗時改用逐一讀取特徵，與舊流程相同。
+  const channels = await discoverOtaChannels(service).catch(() => null);
+  const target = await readDeviceTarget(service, channels);
+  return { target, version: await readFirmwareVersion(service, channels), channels };
 }
 
 // Only a complete OTA service can establish that the optional model ID is absent.

@@ -1,4 +1,4 @@
-import { loadUsbApplication } from './usb.mjs?v=20261216-boot-logo';
+import { loadUsbApplication } from './usb.mjs?v=20261216-ota-no-version';
 
 const lastTaggedLegacyBleVersion = 'V1.0.2';
 

@@ -1,5 +1,5 @@
-import { BPX_PRO_TARGET, SLOT_SIZE } from '../ota.mjs?v=20261215-usb-force';
-import { inspectPartitions, inspectUsbDevicePartitions, otaSequence } from '../usb.mjs?v=20261216-boot-logo';
+import { BPX_PRO_TARGET, SLOT_SIZE } from '../ota.mjs?v=20261216-ota-no-version';
+import { inspectPartitions, inspectUsbDevicePartitions, otaSequence } from '../usb.mjs?v=20261216-ota-no-version';
 
 const firmwareDirectory = new URL('../firmware/bpx/', import.meta.url);
 export const BPX_TARGET = 'BRD_BPX_OTA_IMAGE_V1_C3';
