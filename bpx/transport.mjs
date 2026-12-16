@@ -1,14 +1,16 @@
 import {
-  discoverOtaChannels, OTA_SERVICE, OTA_TARGET_CHARACTERISTIC, OTA_VERSION_CHARACTERISTIC, OtaClient,
-} from '../ota.mjs?v=20261216-ota-no-version';
+  discoverOtaChannels, isMissing, OTA_SERVICE, OTA_TARGET_CHARACTERISTIC, OTA_VERSION_CHARACTERISTIC, OtaClient,
+} from '../ota.mjs?v=20261216-bluefy-missing';
 import { SETTINGS_SERVICE, SettingsClient } from '../settings.mjs?v=20261216-device-preview';
-import { confirmUnverifiedDevice, findDeviceProblem, flashUsbFirmware } from '../usb.mjs?v=20261216-ota-no-version';
+import { confirmUnverifiedDevice, findDeviceProblem, flashUsbFirmware } from '../usb.mjs?v=20261216-bluefy-missing';
 import { connectUsbConfiguration } from '../usb-settings.mjs?v=20261216-device-preview';
 import { withUsbSerialJtagPort } from '../usb-serial.mjs?v=20261210-usb-flash';
-import { BPX_TARGET, compareBpxVersions, inspectBpxImage, inspectBpxUsbDevice } from './firmware.mjs?v=20261216-ota-no-version';
+import { BPX_TARGET, compareBpxVersions, inspectBpxImage, inspectBpxUsbDevice } from './firmware.mjs?v=20261216-bluefy-missing';
 
 const DISCOVERY = '55c40000-f8eb-11ec-b939-0242ac120002';
 const SETTINGS_VERSION = 'c7570005-9040-4c7b-87b1-086ef858ace7';
+// 每一版設定服務都有的命令與回覆特徵；清單少了它們就不完整。
+const SETTINGS_CORE = ['c7570002-9040-4c7b-87b1-086ef858ace7', 'c7570003-9040-4c7b-87b1-086ef858ace7'];
 const USB_SETTINGS = { flashSize: '4MB', flashMode: 'keep', flashFreq: 'keep' };
 const text = new TextDecoder();
 const parseVersion = value => {
@@ -26,10 +28,20 @@ export function requestBpxBluetooth(bluetooth = navigator.bluetooth) {
 async function optional(operation) {
   try { return await operation(); }
   catch (error) {
-    if (error?.name === 'NotFoundError' ||
-        (error?.name === 'Error' && /\b(?:service|characteristic)\b.*\bnot found\b/i.test(error.message))) return null;
+    if (isMissing(error)) return null;
     throw error;
   }
+}
+
+// 能列出完整的設定特徵時直接查表，不必探測舊韌體沒有的 0005。
+async function listSettings(service) {
+  if (typeof service.getCharacteristics !== 'function') return null;
+  let list;
+  try { list = await service.getCharacteristics(); }
+  catch { return null; }
+  if (!Array.isArray(list) || !list.every(item => typeof item?.uuid === 'string')) return null;
+  const byId = new Map(list.map(item => [item.uuid.toLowerCase(), item]));
+  return SETTINGS_CORE.every(id => byId.has(id)) ? byId : null;
 }
 
 function stageError(stage, error) {
@@ -81,7 +93,10 @@ class BpxLink {
     const gatt = this.#device.gatt;
     const settings = await optional(() => gatt.getPrimaryService(SETTINGS_SERVICE));
     this.#requireConnection();
-    const field = settings && await optional(() => settings.getCharacteristic(SETTINGS_VERSION));
+    const listed = settings && await listSettings(settings);
+    this.#requireConnection();
+    const field = listed ? listed.get(SETTINGS_VERSION) ?? null :
+      settings && await optional(() => settings.getCharacteristic(SETTINGS_VERSION));
     this.#requireConnection();
     // V1.2–V1.4.2 有設定服務但沒有 0005；PRO 從第一版起都有 0005。手機快取了
     // 舊名稱（例如曾經是 V1.4.4 以後的版本）時，仍可由此認出這些舊版。
@@ -117,7 +132,8 @@ class BpxLink {
     if (this.#identity) return this.#identity;
     const service = await optional(() => this.#device.gatt.getPrimaryService(OTA_SERVICE));
     if (!service && requireOta) throw new Error('找不到韌體更新服務。可使用參數設定，或改用 USB 更新。');
-    const channels = service && await discoverOtaChannels(service);
+    // 清單讀取失敗時改用逐一讀取特徵。
+    const channels = service && await discoverOtaChannels(service).catch(() => null);
     const characteristic = id => channels ? channels.get(id) :
       service && optional(() => service.getCharacteristic(id));
     const model = await characteristic(OTA_TARGET_CHARACTERISTIC);

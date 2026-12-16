@@ -58,10 +58,14 @@ export function inspectFirmware(bytes) {
   return { version: field(48), target };
 }
 
-// Chrome 以 NotFoundError 表示特徵不存在；Bluefy 等橋接瀏覽器只丟出一般 Error。
-function isMissing(error) {
-  return error?.name === 'NotFoundError' ||
-    (error?.name === 'Error' && /\bcharacteristic\b.*\bnot found\b/i.test(error.message));
+// 各瀏覽器表示「沒有這個服務或特徵」的方式不同：Chrome 用 NotFoundError，
+// Bluefy 等橋接瀏覽器可能丟出一般 Error，甚至只丟出字串。
+export function isMissing(error) {
+  if (error?.name === 'NotFoundError') return true;
+  if (typeof error !== 'string' && error?.name !== 'Error') return false;
+  const message = typeof error === 'string' ? error : String(error.message ?? '');
+  return /service|characteristic/i.test(message) &&
+    /not\s+found|no\s+\w+\s+matching|not\s+exist|unknown/i.test(message);
 }
 
 // 有完整特徵清單時直接查表，不探測早期韌體沒有的特徵。

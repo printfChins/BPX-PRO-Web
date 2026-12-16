@@ -1,7 +1,7 @@
 import { crc32 } from './crc32.mjs';
 import { createQcNvsPage, isCompletedQc, readCompletedQc } from './factory-qc.mjs';
 import { md5 } from './md5.mjs';
-import { BPX_PRO_TARGET, inspectFirmware, SLOT_SIZE } from './ota.mjs?v=20261216-ota-no-version';
+import { BPX_PRO_TARGET, inspectFirmware, SLOT_SIZE } from './ota.mjs?v=20261216-bluefy-missing';
 import { ESPRESSIF_VID, USB_SERIAL_JTAG_PID, withUsbSerialJtagPort } from './usb-serial.mjs?v=20261210-usb-flash';
 
 export { requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported } from './usb-serial.mjs?v=20261210-usb-flash';

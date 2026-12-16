@@ -1,10 +1,10 @@
 import { UNSUPPORTED_BROWSER_NOTICE } from './connection-notice.mjs';
-import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs?v=20261216-ota-no-version';
+import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs?v=20261216-bluefy-missing';
 import {
   connectUsbDevice, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported,
-} from './usb.mjs?v=20261216-ota-no-version';
+} from './usb.mjs?v=20261216-bluefy-missing';
 import { connectUsbConfiguration } from './usb-settings.mjs?v=20261216-device-preview';
-import { firmwareUpdateState, loadReleaseApplication } from './release.mjs?v=20261216-ota-no-version';
+import { firmwareUpdateState, loadReleaseApplication } from './release.mjs?v=20261216-bluefy-missing';
 import {
   PALETTE_PREVIEW_FIRST_VERSION, PARAMETERS, SETTINGS_SERVICE, SettingsClient,
 } from './settings.mjs?v=20261216-device-preview';

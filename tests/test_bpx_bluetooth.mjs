@@ -298,6 +298,50 @@ test('V1.4.2 shown under a cached BEYBLADE_TOOL01 name is identified by its miss
   }
 });
 
+test('Bluefy wording for a missing 0005 still identifies V1.2–V1.4.2', async () => {
+  for (const missing of [
+    new Error('No Characteristics matching UUID c7570005-9040-4c7b-87b1-086ef858ace7 found in Service with UUID c7570001.'),
+    'Characteristic not found',
+    new Error('Characteristic does not exist'),
+  ]) {
+    const { device } = cachedNameV142(missing);
+    const link = await connectBpxBluetooth(device);
+    assert.equal(await link.readVersion(), null);
+    assert.equal(link.legacy, true);
+    assert.equal((await (await link.openOta()).info()).ready, true);
+  }
+});
+
+test('a complete settings list identifies V1.4.2 without probing the missing 0005', async () => {
+  const { device } = cachedNameV142(new Error('this probe must not happen'));
+  const getService = device.gatt.getPrimaryService;
+  const probed = [];
+  device.gatt.getPrimaryService = async id => {
+    const service = await getService(id);
+    if (id !== SETTINGS_SERVICE) return service;
+    return {
+      async getCharacteristic(uuid) { probed.push(uuid.slice(0, 8)); return service.getCharacteristic(uuid); },
+      async getCharacteristics() {
+        return Promise.all(['02', '03', '04'].map(async suffix =>
+          Object.assign(await service.getCharacteristic(uuid(suffix)), { uuid: uuid(suffix).toUpperCase() })));
+      },
+    };
+  };
+  const link = await connectBpxBluetooth(device);
+  assert.equal(await link.readVersion(), null);
+  assert.equal(link.legacy, true);
+  assert.ok(!probed.includes('c7570005'));
+});
+
+test('errors that do not mean a missing characteristic still stop the version read', async () => {
+  for (const error of [new Error('Connection failed'), 'GATT operation failed', new DOMException('Access denied', 'SecurityError')]) {
+    const { device } = cachedNameV142(error);
+    const link = await connectBpxBluetooth(device);
+    await assert.rejects(link.readVersion(), /讀取 BPX 韌體版本/);
+    assert.equal(link.legacy, false);
+  }
+});
+
 test('a device without the settings service, a model or a version is still not treated as a first-generation BPX', async () => {
   const { device, events } = bpx({ enumerate: false });
   const getService = device.gatt.getPrimaryService;

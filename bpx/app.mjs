@@ -1,14 +1,14 @@
 import { UNSUPPORTED_BROWSER_NOTICE } from '../connection-notice.mjs';
-import { SLOT_SIZE } from '../ota.mjs?v=20261216-ota-no-version';
+import { SLOT_SIZE } from '../ota.mjs?v=20261216-bluefy-missing';
 import { BPX_BLUETOOTH_DISABLED, BPX_PARAMETERS } from '../settings.mjs?v=20261216-device-preview';
-import { requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261216-ota-no-version';
+import { requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261216-bluefy-missing';
 import {
   compareBpxVersions, findVersion, FULL_IMAGE_SIZE, inspectBpxImage, listBpxFirmware, loadBpxFirmware,
   loadLatestBpxUsbFirmware,
-} from './firmware.mjs?v=20261216-ota-no-version';
+} from './firmware.mjs?v=20261216-bluefy-missing';
 import {
   connectBpxBluetooth, connectBpxUsbSettings, flashBpxUsb, requestBpxBluetooth,
-} from './transport.mjs?v=20261216-bpx-v142';
+} from './transport.mjs?v=20261216-bluefy-missing';
 import { collectElements, createSettingField, panelButtons, showMessage } from '../hub.mjs?v=20261216-unified-hub';
 
 const ui = collectElements([

@@ -1,4 +1,4 @@
-import { loadUsbApplication } from './usb.mjs?v=20261216-ota-no-version';
+import { loadUsbApplication } from './usb.mjs?v=20261216-bluefy-missing';
 
 const lastTaggedLegacyBleVersion = 'V1.0.2';
 
