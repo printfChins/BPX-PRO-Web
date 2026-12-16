@@ -8,7 +8,7 @@ import {
 } from './firmware.mjs?v=20261216-ota-no-version';
 import {
   connectBpxBluetooth, connectBpxUsbSettings, flashBpxUsb, requestBpxBluetooth,
-} from './transport.mjs?v=20261216-ota-no-version';
+} from './transport.mjs?v=20261216-bpx-v142';
 import { collectElements, createSettingField, panelButtons, showMessage } from '../hub.mjs?v=20261216-unified-hub';
 
 const ui = collectElements([
@@ -358,7 +358,7 @@ async function readVersion(current) {
   try {
     const version = await link.readVersion();
     if (session !== current || current.link !== link || !link.connected) return;
-    message('notice', version ? '' : '已連線，但未取得一代 BPX 版本。可重新讀取，或確認是否選到 BPX PRO。', 'warning');
+    message('notice', version || link.legacy ? '' : '已連線，但未取得一代 BPX 版本。可重新讀取，或確認是否選到 BPX PRO。', 'warning');
   } catch (error) {
     if (session === current && current.link === link && link.connected) {
       message('notice', '藍牙連線正常。' + error.message + ' 可重新讀取版本。', 'warning');

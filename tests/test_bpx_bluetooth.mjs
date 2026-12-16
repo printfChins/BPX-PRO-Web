@@ -267,6 +267,60 @@ for (const [version, maxField] of [['V1.2', 4], ['V1.3', 4], ['V1.4', 4], ['V1.4
   });
 }
 
+// 手機快取了 V1.4.4 以後的名稱，但裝置已是沒有 0005 的 V1.4.2。
+function cachedNameV142(missing) {
+  const peripheral = bpx({ enumerate: false, legacyWrites: true });
+  const settings = peripheral.device.gatt.getPrimaryService(SETTINGS_SERVICE);
+  const getService = peripheral.device.gatt.getPrimaryService;
+  peripheral.device.gatt.getPrimaryService = async id => {
+    if (id !== SETTINGS_SERVICE) return getService(id);
+    const service = await settings;
+    return { async getCharacteristic(uuid) {
+      if (parseInt(uuid.slice(6, 8), 16) > 4) throw missing;
+      return service.getCharacteristic(uuid);
+    } };
+  };
+  return peripheral;
+}
+
+test('V1.4.2 shown under a cached BEYBLADE_TOOL01 name is identified by its missing 0005 and can be updated', async () => {
+  for (const missing of [new DOMException('missing', 'NotFoundError'), new Error('Characteristic not found')]) {
+    const { device, events } = cachedNameV142(missing);
+    const link = await connectBpxBluetooth(device);
+    assert.equal(link.legacy, false);
+    assert.equal(await link.readVersion(), null);
+    assert.equal(link.legacy, true);
+    const ota = await link.openOta();
+    assert.equal(ota.firmwareVersion, null);
+    assert.equal((await ota.info()).ready, true);
+    assert.equal((await (await link.openSettings()).readSettings()).size, 4);
+    assert.ok(!events.includes('disconnected'));
+  }
+});
+
+test('a device without the settings service, a model or a version is still not treated as a first-generation BPX', async () => {
+  const { device, events } = bpx({ enumerate: false });
+  const getService = device.gatt.getPrimaryService;
+  device.gatt.getPrimaryService = async id => {
+    if (id === SETTINGS_SERVICE) throw new DOMException('missing', 'NotFoundError');
+    return getService(id);
+  };
+  const link = await connectBpxBluetooth(device);
+  await assert.rejects(link.openOta(), /無法確認/);
+  assert.equal(link.legacy, false);
+  assert.ok(!events.some(event => event.startsWith('OTA ')));
+});
+
+test('the BPX page shows a cached-name V1.4.2 as an old version without a warning', async t => {
+  const { device } = cachedNameV142(new DOMException('missing', 'NotFoundError'));
+  const { field, tick } = await workspace(t, device);
+  await field('connect-ble').click();
+  await tick(1500);
+  assert.equal(field('device-version').textContent, '舊版');
+  assert.equal(field('notice').textContent, '');
+  assert.equal(field('retry-ble').hidden, true);
+});
+
 test('rejected writes are never replayed through the legacy browser API', async () => {
   let repeated = false;
   const characteristic = {

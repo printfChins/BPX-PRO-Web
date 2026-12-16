@@ -60,6 +60,7 @@ class BpxLink {
     this.#device = device;
     // V1.2–V1.4.2 advertise a distinct name and have no 0005. The newer
     // BEYBLADE_TOOL01 name is shared with PRO and cannot identify a model.
+    // A cached name can hide an old device; #readVersionField then checks for 0005.
     this.#legacy = /^(?:BEYBLADE_TOOL_BRD_[\da-f]{4}|BRD_BPX(?:[_-][\da-f]{4})?)$/i.test(device.name ?? '');
     device.addEventListener('gattserverdisconnected', () => { this.#closed = true; }, { once: true });
   }
@@ -82,6 +83,9 @@ class BpxLink {
     this.#requireConnection();
     const field = settings && await optional(() => settings.getCharacteristic(SETTINGS_VERSION));
     this.#requireConnection();
+    // V1.2–V1.4.2 有設定服務但沒有 0005；PRO 從第一版起都有 0005。手機快取了
+    // 舊名稱（例如曾經是 V1.4.4 以後的版本）時，仍可由此認出這些舊版。
+    if (settings && !field) this.#legacy = true;
     return field ? text.decode(await field.readValue()) : '';
   }
 
