@@ -1,19 +1,19 @@
 {
   "target": "BRD_BPX_PRO_C3_V1",
   "chip": "ESP32-C3",
-  "version": "V1.0.11",
+  "version": "V1.1.0",
   "parts": [
     {
       "file": "bootloader.bin",
       "address": 0,
       "size": 20944,
-      "sha256": "37dca978d4efb572b6d05ab6a6ae2b04e60ffb4f39d4e67cb5eeaa11d7513b1f"
+      "sha256": "784951856787f54d93e7f4d9292d81d2ecf178b276c32a883d2dc449fb063d42"
     },
     {
       "file": "partition-table.bin",
       "address": 32768,
       "size": 3072,
-      "sha256": "6d574ef034d3df9cc43f75e69b0ab9d6a6e6904c8393a1a8cb1a9e789e24adef"
+      "sha256": "97f805d6d47073dbf3061e3fba09e6dbf081c0130311d1eae9087ca629a8768a"
     },
     {
       "file": "ota_data_initial.bin",
@@ -24,8 +24,8 @@
     {
       "file": "BRD_BPX_PRO_IDF.bin",
       "address": 65536,
-      "size": 784768,
-      "sha256": "8badb6ddbc744ca1ee0acb6d23d4b475f40c4991bc28bc2f3ce75d65116e7938"
+      "size": 791488,
+      "sha256": "4d5a5219c2ba65ba1532787468a8cfa24cba6367dd030af0bb67b196ef6269df"
     }
   ]
 }

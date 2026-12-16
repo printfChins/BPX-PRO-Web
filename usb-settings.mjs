@@ -1,6 +1,10 @@
-import { isSettingsReply, SettingsClient, USB_SETTINGS } from './settings.mjs';
+import { crc32 } from './crc32.mjs';
+import { isSettingsReply, SettingsClient, USB_SETTINGS } from './settings.mjs?v=20261216-bpx-trigger';
 
 const replyPattern = /^BPX1<([0-9a-f]{40})\r?$/i;
+// 開機畫面上傳：OTA v1 封包加上小端序 CRC-32，與設定指令共用同一條 USB 序列連線。
+const transferPattern = /^BPXO<([0-9a-f]{40})\r?$/i;
+const USB_TRANSFER_WINDOW = 4;
 const textEncoder = new TextEncoder();
 const controlPacket = command => Uint8Array.of(0xc1, 1, command, crypto.getRandomValues(new Uint8Array(1))[0], 0, 0, 0, 0);
 
@@ -17,6 +21,7 @@ export async function connectUsbConfiguration(port, { probeTimeout = 900, probeA
   }
 
   let pending;
+  let transferPending;
   let closed;
   let readError;
   let identified = false;
@@ -40,10 +45,16 @@ export async function connectUsbConfiguration(port, { probeTimeout = 900, probeA
         const lines = (line + decoder.decode(chunk.value, { stream: true })).split('\n');
         line = lines.pop().slice(-256);
         for (const received of lines) {
+          const transfer = transferPattern.exec(received);
+          if (transfer && transferPending) {
+            const reply = new DataView(fromHex(transfer[1]).buffer);
+            const { packet } = transferPending;
+            if (reply.getUint8(0) === packet[0] && reply.getUint8(1) === packet[1]) settleTransfer(reply);
+            continue;
+          }
           const match = replyPattern.exec(received);
           if (!match || !pending) continue;
-          const bytes = Uint8Array.from(match[1].match(/../g), pair => Number.parseInt(pair, 16));
-          const response = new DataView(bytes.buffer);
+          const response = new DataView(fromHex(match[1]).buffer);
           if (isSettingsReply(response, pending.packet, pending.saving)) settle(response);
         }
       }
@@ -52,8 +63,44 @@ export async function connectUsbConfiguration(port, { probeTimeout = 900, probeA
       readError = error;
     }
     settle(null, readError);
+    settleTransfer(null);
     if (identified && !closed) onDisconnect();
   })();
+
+  function settleTransfer(value) {
+    if (!transferPending) return;
+    const { resolve, timer } = transferPending;
+    transferPending = undefined;
+    clearTimeout(timer);
+    resolve(value);
+  }
+
+  function writeTransfer(packet) {
+    if (readError) return Promise.reject(readError);
+    if (closed) return Promise.reject(new Error('USB 已中斷，請重新連線。'));
+    const line = new Uint8Array(packet.length + 4);
+    line.set(packet);
+    new DataView(line.buffer).setUint32(packet.length, crc32(packet, 0), true);
+    return writer.write(textEncoder.encode(`\nBPXO>${toHex(line)}\n`));
+  }
+
+  // 回傳裝置的 20 bytes 狀態；逾時回傳 null，由呼叫端決定是否重送。
+  function exchangeTransfer(packet, timeout = 1500) {
+    if (transferPending) return Promise.reject(new Error('USB 傳輸忙碌。'));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => settleTransfer(null), timeout);
+      transferPending = { packet, resolve, timer };
+      writeTransfer(packet).catch(error => {
+        if (transferPending?.packet !== packet) return;
+        clearTimeout(timer);
+        transferPending = undefined;
+        reject(error);
+      });
+    }).then(value => {
+      if (value === null && readError) throw readError;
+      return value;
+    });
+  }
 
   function exchange(packet, saving = false, timeout = saving ? 5500 : 1600) {
     if (readError) return Promise.reject(readError);
@@ -61,8 +108,7 @@ export async function connectUsbConfiguration(port, { probeTimeout = 900, probeA
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => settle(null, new DOMException('等待 USB 設定回覆逾時。', 'TimeoutError')), timeout);
       pending = { packet, saving, timer, resolve, reject };
-      const hex = [...packet].map(byte => byte.toString(16).padStart(2, '0')).join('');
-      writer.write(textEncoder.encode(`\nBPX1>${hex}\n`)).catch(error => {
+      writer.write(textEncoder.encode(`\nBPX1>${toHex(packet)}\n`)).catch(error => {
         if (pending?.packet === packet) settle(null, error);
       });
     });
@@ -106,10 +152,19 @@ export async function connectUsbConfiguration(port, { probeTimeout = 900, probeA
     }
     if (readError) throw readError;
     identified = true;
-    return { version, configuration: new SettingsClient(exchange), disconnect };
+    const transfer = { windowPackets: USB_TRANSFER_WINDOW, maxData: 240, exchange: exchangeTransfer, send: writeTransfer };
+    return { version, configuration: new SettingsClient(exchange), transfer, disconnect };
   } catch (error) {
     await disconnect(false);
     if (error.name === 'TimeoutError') return null;
     throw error;
   }
+}
+
+function toHex(bytes) {
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function fromHex(text) {
+  return Uint8Array.from(text.match(/../g), pair => Number.parseInt(pair, 16));
 }

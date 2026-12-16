@@ -2,9 +2,9 @@ import {
   discoverOtaChannels, OTA_SERVICE, OTA_TARGET_CHARACTERISTIC, OTA_VERSION_CHARACTERISTIC, OtaClient,
 } from '../ota.mjs?v=20261215-usb-force';
 import { SETTINGS_SERVICE, SettingsClient } from '../settings.mjs?v=20261216-bpx-trigger';
-import { confirmUnverifiedDevice, findDeviceProblem, flashUsbFirmware } from '../usb.mjs?v=20261216-unified-hub';
+import { confirmUnverifiedDevice, findDeviceProblem, flashUsbFirmware } from '../usb.mjs?v=20261216-boot-logo';
 import { withUsbSerialJtagPort } from '../usb-serial.mjs?v=20261210-usb-flash';
-import { BPX_TARGET, compareBpxVersions, inspectBpxImage, inspectBpxUsbDevice } from './firmware.mjs?v=20261216-unified-hub';
+import { BPX_TARGET, compareBpxVersions, inspectBpxImage, inspectBpxUsbDevice } from './firmware.mjs?v=20261216-boot-logo';
 
 const DISCOVERY = '55c40000-f8eb-11ec-b939-0242ac120002';
 const SETTINGS_VERSION = 'c7570005-9040-4c7b-87b1-086ef858ace7';

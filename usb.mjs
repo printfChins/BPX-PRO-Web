@@ -30,6 +30,10 @@ const NVS_ADDRESS = 0x9000;
 const NVS_SIZE = 0x5000;
 const LEGACY_OTA1_ADDRESS = 0x150000;
 const OTA1_ADDRESS = 0x200000;
+// V1.1.0 起的分區表：縮小兩個 OTA 分區，騰出 704 KiB 自訂開機畫面分區。
+const LOGO_TABLE_SLOT_SIZE = 0x1a0000;
+const LOGO_TABLE_OTA1_ADDRESS = 0x1b0000;
+const APP_SLOT_ADDRESSES = [LEGACY_OTA1_ADDRESS, LOGO_TABLE_OTA1_ADDRESS, OTA1_ADDRESS];
 const METADATA_READ_TIMEOUT = 3000;
 const CLEANUP_TIMEOUT = 1800;
 const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -125,7 +129,13 @@ async function loadImage(manifest, part, fetchFile, signal) {
 
 export async function loadUsbImages(manifest, fetchFile = fetch, signal) {
   const { parts } = validateManifest(manifest);
-  return Promise.all(parts.map(part => loadImage(manifest, part, fetchFile, signal)));
+  const images = await Promise.all(parts.map(part => loadImage(manifest, part, fetchFile, signal)));
+  // 應用程式必須放得進同捆分區表的開機槽：V1.1.0 起開機槽縮小為 1664 KiB。
+  const { apps } = inspectPartitions(images[1].data);
+  if (images[3].data.length > Math.min(...apps.map(({ size }) => size))) {
+    throw new Error('USB 韌體超出分區表的開機槽大小。');
+  }
+  return images;
 }
 
 export async function loadUsbApplication(manifest, fetchFile = fetch, signal) {
@@ -204,22 +214,27 @@ export function inspectPartitions(bytes, productName = 'BPX PRO') {
 
   const app0 = entries.find(({ type, subtype }) => type === 0 && subtype === 0x10);
   const app1 = entries.find(({ type, subtype }) => type === 0 && subtype === 0x11);
-  const legacy = app0?.size === 0x140000;
-  const slotSize = legacy ? 0x140000 : SLOT_SIZE;
   const otaAddress = USB_FLASH_LAYOUT[2].address;
-  const layout = [
+  const shared = [
     [1, 2, NVS_ADDRESS, NVS_SIZE], // NVS
     [1, 0, otaAddress, 0x2000], // OTA selection records
-    [0, 0x10, USB_FLASH_LAYOUT[3].address, slotSize],
-    [0, 0x11, legacy ? LEGACY_OTA1_ADDRESS : OTA1_ADDRESS, slotSize],
-    [1, 3, 0x3f0000, 0x10000], // core dump
   ];
-  if (legacy) layout.push([1, 0x82, 0x290000, 0x160000]); // SPIFFS
-  if (entries.length !== layout.length || !layout.every(([type, subtype, address, size]) =>
+  const apps = (ota1Address, slotSize) => [
+    [0, 0x10, USB_FLASH_LAYOUT[3].address, slotSize],
+    [0, 0x11, ota1Address, slotSize],
+  ];
+  const layouts = [
+    // 最早的板子：兩個 1.25 MiB 應用程式分區、core dump 與 SPIFFS。
+    [...shared, ...apps(LEGACY_OTA1_ADDRESS, 0x140000), [1, 3, 0x3f0000, 0x10000], [1, 0x82, 0x290000, 0x160000]],
+    // V1.0.x：兩個 1984 KiB 應用程式分區與 core dump。
+    [...shared, ...apps(OTA1_ADDRESS, SLOT_SIZE), [1, 3, 0x3f0000, 0x10000]],
+    // V1.1.0 起：兩個 1664 KiB 應用程式分區與自訂開機畫面分區。
+    [...shared, ...apps(LOGO_TABLE_OTA1_ADDRESS, LOGO_TABLE_SLOT_SIZE), [1, 0x40, 0x350000, 0xb0000]],
+  ];
+  const matches = layout => entries.length === layout.length && layout.every(([type, subtype, address, size]) =>
     entries.some(entry => entry.type === type && entry.subtype === subtype &&
-      entry.address === address && entry.size === size))) {
-    throw invalid();
-  }
+      entry.address === address && entry.size === size));
+  if (!layouts.some(matches)) throw invalid();
   return { otaAddress, apps: [app0, app1] };
 }
 
@@ -228,7 +243,7 @@ export async function inspectUsbDevicePartitions(read, productName) {
   if (!isErased(table)) return inspectPartitions(table, productName);
 
   // An interrupted erase can leave an application even when the partition table is gone.
-  for (const address of [USB_FLASH_LAYOUT[0].address, USB_FLASH_LAYOUT[3].address, LEGACY_OTA1_ADDRESS, OTA1_ADDRESS]) {
+  for (const address of [USB_FLASH_LAYOUT[0].address, USB_FLASH_LAYOUT[3].address, ...APP_SLOT_ADDRESSES]) {
     if (!isErased(await read(address, APP_PREFIX_SIZE))) {
       throw new Error(`無法辨識 ${productName} 的 Flash 分區表，裝置仍有韌體資料。`);
     }
@@ -309,7 +324,7 @@ async function verifyProUsbDevice(read, recovering) {
       ({ apps } = inspectPartitions(table));
     } catch {
       // The previous attempt may have erased the table before the USB connection was lost.
-      apps = [USB_FLASH_LAYOUT[3].address, LEGACY_OTA1_ADDRESS, OTA1_ADDRESS].map(address => ({ address, size: SLOT_SIZE }));
+      apps = [USB_FLASH_LAYOUT[3].address, ...APP_SLOT_ADDRESSES].map(address => ({ address, size: SLOT_SIZE }));
     }
   } else {
     apps = (await inspectUsbDevicePartitions(read, 'BPX PRO'))?.apps ?? [];

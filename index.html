@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta name="theme-color" content="#0e1014">
-  <meta name="description" content="連線 BPX PRO，檢查韌體更新、預覽 TFT 配色並調整裝置參數。">
+  <meta name="description" content="連線 BPX PRO，檢查韌體更新、預覽 TFT 配色、自訂開機畫面並調整裝置參數。">
   <title>BPX 裝置中心</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css?v=20261216-unified-hub">
+  <link rel="stylesheet" href="./style.css?v=20261216-boot-logo">
   <script type="module" src="./products.mjs?v=20261216-unified-hub"></script>
-  <script type="module" src="./app.mjs?v=20261216-unified-hub"></script>
+  <script type="module" src="./app.mjs?v=20261216-boot-logo"></script>
 </head>
 <body>
   <main class="shell">
@@ -174,6 +174,7 @@
         <nav class="view-tabs" aria-label="裝置功能">
           <button class="view-tab" type="button" data-panel="firmware" aria-controls="panel-firmware" aria-pressed="true">韌體更新</button>
           <button class="view-tab" type="button" data-panel="palette" aria-controls="panel-palette" aria-pressed="false">TFT 配色</button>
+          <button class="view-tab" type="button" data-panel="logo" aria-controls="panel-logo" aria-pressed="false">開機畫面</button>
           <button class="view-tab" type="button" data-panel="settings" aria-controls="panel-settings" aria-pressed="false">裝置參數</button>
         </nav>
 
@@ -260,6 +261,149 @@
                 <div class="actions">
                   <button class="button secondary" id="palette-defaults" type="button">恢復預設配色</button>
                   <button class="button primary" id="palette-save" type="submit" disabled>儲存到裝置</button>
+                </div>
+              </footer>
+            </form>
+          </section>
+
+          <section class="view logo-view" id="panel-logo" aria-labelledby="logo-title" hidden>
+            <figure class="panel preview-card logo-preview-card">
+              <figcaption class="panel-head">
+                <strong>裝置預覽</strong>
+                <span class="panel-meta">160 × 80 RGB565</span>
+              </figcaption>
+              <div class="panel-body">
+                <div class="preview-frame logo-stage" id="logo-stage" data-empty="true">
+                  <canvas id="logo-preview" width="160" height="80" tabindex="0" role="img" aria-label="開機畫面預覽。拖曳或用方向鍵調整位置，滾輪調整縮放。" aria-describedby="logo-hint"></canvas>
+                  <div class="logo-drop">
+                    <p>把圖片或 GIF 拖曳到這裡</p>
+                    <button class="button secondary" id="logo-choose-empty" type="button">選擇圖片</button>
+                  </div>
+                </div>
+                <div class="logo-playback">
+                  <button class="button secondary" id="logo-play" type="button" aria-pressed="false" disabled>暫停</button>
+                  <span class="logo-timeline" id="logo-timeline" aria-live="off">—</span>
+                </div>
+                <p class="preview-hint" id="logo-hint">拖曳畫面調整位置，用滾輪或兩指縮放。預覽已換算成裝置的 RGB565 色彩。</p>
+                <dl class="logo-facts">
+                  <div><dt>檔案大小</dt><dd id="logo-size">—</dd></div>
+                  <div><dt>播放長度</dt><dd id="logo-duration">—</dd></div>
+                  <div><dt>裝置目前</dt><dd id="logo-device">—</dd></div>
+                </dl>
+                <meter class="logo-usage" id="logo-usage" min="0" max="1" low="0.8" high="0.95" optimum="0" value="0" aria-label="佔用裝置開機畫面空間"></meter>
+              </div>
+            </figure>
+
+            <form class="panel logo-editor" id="logo-form">
+              <header class="panel-head">
+                <h2 id="logo-title">開機畫面</h2>
+                <span class="panel-meta logo-source" id="logo-source">尚未選擇圖片</span>
+              </header>
+              <div class="panel-body">
+                <div class="logo-section">
+                  <div class="actions logo-file-actions">
+                    <button class="button secondary" id="logo-choose" type="button">選擇圖片</button>
+                    <input type="file" id="logo-file" accept="image/*" hidden>
+                  </div>
+                  <p class="logo-note">支援 JPG、PNG、WebP、BMP 與 GIF 動畫。圖片會轉成 160 × 80 像素。</p>
+                </div>
+
+                <fieldset class="logo-section">
+                  <legend>構圖</legend>
+                  <div class="source-switch" role="group" aria-label="縮放方式">
+                    <button class="view-button" type="button" data-fit="cover" aria-pressed="true" data-editor-control>填滿畫面</button>
+                    <button class="view-button" type="button" data-fit="contain" aria-pressed="false" data-editor-control>完整顯示</button>
+                  </div>
+                  <label class="logo-slider">
+                    <span>縮放</span>
+                    <input type="range" id="logo-zoom" min="25" max="400" step="1" value="100" data-editor-control>
+                    <output data-for="zoom">100%</output>
+                  </label>
+                  <div class="logo-tools" role="group" aria-label="旋轉與翻轉">
+                    <button class="button secondary" type="button" data-rotate="-1" data-editor-control>向左轉</button>
+                    <button class="button secondary" type="button" data-rotate="1" data-editor-control>向右轉</button>
+                    <button class="button secondary" type="button" data-flip="flipX" aria-pressed="false" data-editor-control>左右翻轉</button>
+                    <button class="button secondary" type="button" data-flip="flipY" aria-pressed="false" data-editor-control>上下翻轉</button>
+                    <button class="button secondary" type="button" id="logo-center" data-editor-control>置中</button>
+                  </div>
+                  <label class="logo-slider logo-color">
+                    <span>背景色</span>
+                    <input class="color-swatch" type="color" id="logo-background" value="#000000" data-editor-control>
+                    <span class="logo-color-hint">填滿圖片沒蓋到的區域與透明處</span>
+                  </label>
+                </fieldset>
+
+                <fieldset class="logo-section">
+                  <legend>色彩</legend>
+                  <label class="logo-slider">
+                    <span>亮度</span>
+                    <input type="range" id="logo-brightness" min="-100" max="100" step="1" value="0" data-editor-control>
+                    <output data-for="brightness">0</output>
+                  </label>
+                  <label class="logo-slider">
+                    <span>對比</span>
+                    <input type="range" id="logo-contrast" min="-100" max="100" step="1" value="0" data-editor-control>
+                    <output data-for="contrast">0</output>
+                  </label>
+                  <label class="logo-slider">
+                    <span>飽和度</span>
+                    <input type="range" id="logo-saturation" min="0" max="200" step="1" value="100" data-editor-control>
+                    <output data-for="saturation">100%</output>
+                  </label>
+                  <label class="logo-check">
+                    <input type="checkbox" id="logo-dither" data-editor-control>
+                    <span>抖色：讓漸層較平順，檔案會變大</span>
+                  </label>
+                </fieldset>
+
+                <fieldset class="logo-section" id="logo-animation" hidden>
+                  <legend>動畫</legend>
+                  <div class="logo-grid">
+                    <label class="field"><span>起始幀</span><input type="number" id="logo-start" min="1" step="1" inputmode="numeric" data-editor-control></label>
+                    <label class="field"><span>結束幀</span><input type="number" id="logo-end" min="1" step="1" inputmode="numeric" data-editor-control></label>
+                    <label class="field"><span>播放速度</span>
+                      <select id="logo-speed" data-editor-control>
+                        <option value="0.5">0.5 倍</option>
+                        <option value="0.75">0.75 倍</option>
+                        <option value="1" selected>原速</option>
+                        <option value="1.5">1.5 倍</option>
+                        <option value="2">2 倍</option>
+                        <option value="3">3 倍</option>
+                      </select>
+                    </label>
+                    <label class="field"><span>幀數</span>
+                      <select id="logo-step" data-editor-control>
+                        <option value="1" selected>全部保留</option>
+                        <option value="2">每 2 幀取 1</option>
+                        <option value="3">每 3 幀取 1</option>
+                        <option value="4">每 4 幀取 1</option>
+                      </select>
+                    </label>
+                    <label class="field"><span>播放次數</span><input type="number" id="logo-plays" min="1" max="1" step="1" value="1" inputmode="numeric" data-editor-control></label>
+                  </div>
+                  <p class="logo-note">開機時播放整段動畫，總長最多 8 秒。減少幀數可縮小檔案。</p>
+                </fieldset>
+
+                <fieldset class="logo-section" id="logo-still">
+                  <legend>顯示時間</legend>
+                  <label class="logo-slider">
+                    <span>停留</span>
+                    <input type="range" id="logo-still-seconds" min="0.5" max="8" step="0.1" value="1.6" data-editor-control>
+                    <output data-for="still">1.6 秒</output>
+                  </label>
+                </fieldset>
+              </div>
+              <footer class="panel-foot logo-controls">
+                <p class="status-line" id="logo-status" role="status"></p>
+                <div class="progress-region" id="logo-progress-region" hidden>
+                  <progress id="logo-progress" max="100" value="0" aria-label="開機畫面寫入進度">0%</progress>
+                </div>
+                <div class="actions">
+                  <button class="button secondary" id="logo-reset" type="button" data-editor-control>重設調整</button>
+                  <button class="button secondary" id="logo-restore" type="button" disabled>恢復預設開機畫面</button>
+                </div>
+                <div class="actions">
+                  <button class="button primary" id="logo-save" type="submit" disabled>寫入裝置</button>
                 </div>
               </footer>
             </form>

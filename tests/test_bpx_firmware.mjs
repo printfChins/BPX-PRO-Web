@@ -136,7 +136,7 @@ test('USB writes a single verified four-megabyte image at zero only for the BPX 
 
 test('BPX USB rejects a board with an erased partition table and a remaining PRO image', async () => {
   const bytes = complete();
-  for (const address of [0x150000, 0x200000]) {
+  for (const address of [0x150000, 0x1b0000, 0x200000]) {
     const installed = new Uint8Array(flashSize).fill(0xff);
     installed.set(pro(), address);
     const board = serialFixture(installed);

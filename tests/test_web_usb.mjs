@@ -72,7 +72,7 @@ const parts = offsets.map((address, index) => ({ address, data: new Uint8Array(1
 const blankFlash = new Map([
   [0x8000, Buffer.alloc(0xc00, 0xff)],
   [nvsAddress, Buffer.alloc(nvsSize, 0xff)],
-  ...[0, 0x10000, 0x150000, 0x200000].map(address => [address, Buffer.alloc(320, 0xff)]),
+  ...[0, 0x10000, 0x150000, 0x1b0000, 0x200000].map(address => [address, Buffer.alloc(320, 0xff)]),
 ]);
 
 function serialDevice({ chip = 'ESP32-C3', size = '4MB', failWrite = false, failReset = false,
@@ -150,7 +150,33 @@ test('a failed write closes the port and a failed reset still reports a verified
 });
 
 const target = 'BRD_BPX_PRO_C3_V1';
-const table = await readFile(new URL('partition-table.bin', firmwareFolder));
+const packagedTable = await readFile(new URL('partition-table.bin', firmwareFolder));
+
+// 依 ESP-IDF 格式產生分區表：每筆 32 bytes，最後一筆是 0xEBEB 與前面所有項目的 MD5。
+function partitionTable(entries) {
+  const bytes = Buffer.alloc(0xc00, 0xff);
+  entries.forEach(([name, type, subtype, address, size], index) => {
+    const entry = bytes.subarray(index * 32, index * 32 + 32);
+    entry.fill(0);
+    entry.set([0xaa, 0x50, type, subtype]);
+    entry.writeUInt32LE(address, 4);
+    entry.writeUInt32LE(size, 8);
+    entry.write(name, 12);
+  });
+  const end = entries.length * 32;
+  bytes.set([0xeb, 0xeb], end);
+  createHash('md5').update(bytes.subarray(0, end)).digest().copy(bytes, end + 16);
+  return bytes;
+}
+
+// 已出貨裝置（V1.0.x）的分區表：兩個 1984 KiB 應用程式分區與 core dump。
+const table = partitionTable([
+  ['nvs', 1, 2, 0x9000, 0x5000],
+  ['otadata', 1, 0, 0xe000, 0x2000],
+  ['app0', 0, 0x10, 0x10000, 0x1f0000],
+  ['app1', 0, 0x11, 0x200000, 0x1f0000],
+  ['coredump', 1, 3, 0x3f0000, 0x10000],
+]);
 const appPrefix = (await readFile(new URL('BRD_BPX_PRO_IDF.bin', firmwareFolder))).subarray(0, 320);
 
 function digest(bytes, corrupt = false) {
@@ -309,6 +335,35 @@ test('USB reads the initial OTA slot and supports legacy BPX PRO IDF metadata', 
   assert.equal(legacySession.version, 'V1.0.0');
   assert.equal(legacySession.alternateVersion, 'V1.0.0');
   await legacySession.disconnect();
+});
+
+test('USB accepts the V1.1.0 partition table with the boot logo partition', async () => {
+  // Two 1,664 KiB app slots, then the 704 KiB boot logo partition in place of the core dump.
+  const layout = Buffer.from(table);
+  layout.writeUInt32LE(0x1a0000, 0x48);
+  layout.writeUInt32LE(0x1b0000, 0x64);
+  layout.writeUInt32LE(0x1a0000, 0x68);
+  layout.fill(0, 0x80, 0xa0);
+  layout.set([0xaa, 0x50, 0x01, 0x40], 0x80);
+  layout.writeUInt32LE(0x350000, 0x84);
+  layout.writeUInt32LE(0xb0000, 0x88);
+  layout.write('bootlogo', 0x8c);
+  layout.fill(0xff, 0xa0);
+  assert.deepEqual(usb.inspectPartitions(layout).apps.map(({ address, size }) => [address, size]),
+    [[0x10000, 0x1a0000], [0x1b0000, 0x1a0000]]);
+  // 網站發布的分區表就是這個版面。
+  assert.deepEqual(usb.inspectPartitions(packagedTable).apps.map(({ address, size }) => [address, size]),
+    [[0x10000, 0x1a0000], [0x1b0000, 0x1a0000]]);
+  const flash = deviceFlash({ layout, second: otaRecord(2), app1Address: 0x1b0000, app1: application('V1.1.0') });
+  const session = await usb.connectUsbDevice({}, serialDevice({ flash }));
+  assert.equal(session.version, 'V1.1.0');
+  assert.equal(session.alternateVersion, 'V1.0.0');
+  await session.disconnect();
+
+  // The boot logo partition is only valid with the smaller app slots.
+  const mixed = Buffer.from(layout);
+  mixed.writeUInt32LE(0x1f0000, 0x48);
+  assert.throws(() => usb.inspectPartitions(mixed), /分區/);
 });
 
 test('USB closes and restores the device when it cannot verify the running application', async () => {
@@ -665,7 +720,7 @@ test('direct USB install captures the blank board while the release is still dow
   assert.deepEqual(await installing, { restarted: true, version: manifest.version, qcPreserved: false });
   assert.equal(board.erases, 1);
   assert.deepEqual([...board.written.keys()], offsets);
-  assert.deepEqual(board.reads, [0x8000, 0, 0x10000, 0x150000, 0x200000, nvsAddress]);
+  assert.deepEqual(board.reads, [0x8000, 0, 0x10000, 0x150000, 0x1b0000, 0x200000, nvsAddress]);
   assert.equal(board.opened, false);
 });
 

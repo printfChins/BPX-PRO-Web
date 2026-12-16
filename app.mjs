@@ -2,13 +2,15 @@ import { UNSUPPORTED_BROWSER_NOTICE } from './connection-notice.mjs';
 import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs?v=20261215-usb-force';
 import {
   connectUsbDevice, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported,
-} from './usb.mjs?v=20261216-unified-hub';
-import { connectUsbConfiguration } from './usb-settings.mjs';
-import { firmwareUpdateState, loadReleaseApplication } from './release.mjs?v=20261216-unified-hub';
-import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs';
+} from './usb.mjs?v=20261216-boot-logo';
+import { connectUsbConfiguration } from './usb-settings.mjs?v=20261216-boot-logo';
+import { firmwareUpdateState, loadReleaseApplication } from './release.mjs?v=20261216-boot-logo';
+import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs?v=20261216-bpx-trigger';
 import { PALETTE_COLORS, PALETTE_SCHEMA } from './palette.mjs';
 import { createPaletteEditor } from './palette-editor.mjs';
 import { TFT_PREVIEW_FRAMES } from './tft-preview-frames.mjs';
+import { BootLogoClient, connectBleLogoLink, LOGO_FIRST_VERSION } from './boot-logo.mjs';
+import { createBootLogoEditor } from './boot-logo-editor.mjs';
 import { collectElements, createSettingField, panelButtons, showMessage, showPanel } from './hub.mjs?v=20261216-unified-hub';
 
 const ui = collectElements([
@@ -20,6 +22,8 @@ const ui = collectElements([
   'device-picker', 'device-workspace', 'hub-views', 'back-to-connect', 'retry-usb', 'inspect-usb-firmware',
   'preview-scene', 'palette-download', 'palette-upload', 'palette-import',
   'flash-firmware', 'cancel-flash', 'flash-progress', 'flash-progress-region', 'flash-status',
+  'panel-logo', 'logo-form', 'logo-save', 'logo-restore', 'logo-reset', 'logo-status', 'logo-progress',
+  'logo-progress-region', 'logo-size', 'logo-duration', 'logo-device', 'logo-usage',
 ]);
 const bluetoothReady = isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const usbReady = isSecureContext && usbSupported();
@@ -53,6 +57,8 @@ function makeSettingField(parameter) {
 
 const settingsInputs = new Map(PARAMETERS.map(parameter => [parameter.id, makeSettingField(parameter)]));
 const palette = createPaletteEditor(ui['tft-preview'], ui['palette-fields'], render);
+const bootLogo = createBootLogoEditor(ui['panel-logo'], { onChange: render });
+const formatBytes = bytes => bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
 
 function selectPanel(panel) {
   showPanel(panels, panel);
@@ -65,6 +71,38 @@ function isConnected(current) {
 
 function availableUpdate(current) {
   return isConnected(current) && current.releaseState === 'available' && !current.finished;
+}
+
+function logoReady(current) {
+  return isConnected(current) && current.logoState === 'ready' && !current.finished;
+}
+
+function logoDeviceLabel(current) {
+  if (!isConnected(current)) return '未連線';
+  if (current.logoState === 'ready') {
+    const { installed, capacity } = current.logoInfo;
+    return `${installed ? '自訂畫面' : '預設畫面'}・可用 ${formatBytes(capacity)}`;
+  }
+  return { checking: '讀取中…', unsupported: `需 ${LOGO_FIRST_VERSION} 以上韌體`, error: '無法讀取' }[current.logoState] ?? '—';
+}
+
+function renderBootLogo(current) {
+  const ready = logoReady(current);
+  const summary = bootLogo.summary();
+  const capacity = ready ? current.logoInfo.capacity : 0;
+  const size = summary?.size ?? null;
+  const tooLarge = size !== null && capacity > 0 && size > capacity;
+  bootLogo.setBusy(Boolean(busy));
+  ui['logo-save'].disabled = !ready || Boolean(busy) || size === null || tooLarge;
+  ui['logo-restore'].disabled = !ready || Boolean(busy) || !current.logoInfo.installed;
+  ui['logo-size'].textContent = !summary ? '—' : size === null ? '壓縮中…' :
+    formatBytes(size) + (tooLarge ? `（超出可用的 ${formatBytes(capacity)}）` : '');
+  ui['logo-size'].dataset.tone = tooLarge ? 'error' : '';
+  ui['logo-duration'].textContent = !summary ? '—' : `${(summary.duration / 1000).toFixed(1)} 秒・${summary.frames} 幀` +
+    (summary.truncated ? '（超過 8 秒的部分已截掉）' : '');
+  ui['logo-device'].textContent = logoDeviceLabel(current);
+  ui['logo-usage'].hidden = size === null || !capacity;
+  ui['logo-usage'].value = capacity ? Math.min(1, (size ?? 0) / capacity) : 0;
 }
 
 function parameterChanges(current) {
@@ -132,6 +170,7 @@ function render() {
     input.disabled = !configurable || !current.parameters?.has(id) || Boolean(busy);
   }
   ui['settings-save'].disabled = !configurable || Boolean(busy) || parameterChanges(current).length === 0;
+  renderBootLogo(current);
 }
 
 function setParameters(current, values) {
@@ -147,6 +186,8 @@ function showDisconnectedSettings() {
   palette.load();
   message('settings-status', '透過 USB 有線或藍牙連線 BPX PRO 後可讀取與修改設定。');
   message('palette-status', '連線支援的裝置後可儲存配色。');
+  message('logo-status', bootLogo.hasImage() ? `連線 ${LOGO_FIRST_VERSION} 以上的 BPX PRO 後即可寫入開機畫面。` :
+    `選擇圖片或 GIF 開始編輯。連線 ${LOGO_FIRST_VERSION} 以上的 BPX PRO 後即可寫入裝置。`);
 }
 
 async function closeConnection(current, keepSummary = false) {
@@ -268,6 +309,126 @@ async function syncPalette(current) {
   return colors;
 }
 
+// 讀取裝置的開機畫面狀態。舊版韌體不支援，依版本略過以免等待逾時。
+async function readBootLogo(current) {
+  if (connection !== current || current.detached || current.finished) return;
+  const support = firmwareUpdateState(current.installed, LOGO_FIRST_VERSION);
+  if (support !== 'current' && support !== 'ahead') {
+    current.logoState = 'unsupported';
+    message('logo-status', `裝置韌體需更新至 ${LOGO_FIRST_VERSION} 以上才能自訂開機畫面。可先到「韌體更新」更新。`, 'warning');
+    render();
+    return;
+  }
+  current.logoState = 'checking';
+  message('logo-status', '正在讀取裝置的開機畫面…');
+  render();
+  try {
+    const link = current.kind === 'ble' ? await connectBleLogoLink(current.device) : current.usb?.transfer;
+    if (!link) throw new Error('USB 連線不支援傳送開機畫面。');
+    const client = current.logo ?? new BootLogoClient(link);
+    const info = await client.info();
+    if (connection !== current || current.detached) return;
+    if (!info) {
+      current.logoState = 'unsupported';
+      message('logo-status', '這台裝置的韌體沒有回應開機畫面命令。請更新韌體後重試。', 'warning');
+      return;
+    }
+    current.logo = client;
+    current.logoInfo = info;
+    current.logoState = 'ready';
+    showBootLogoReady(current);
+  } catch (error) {
+    if (connection !== current || current.detached) return;
+    current.logoState = 'error';
+    message('logo-status', `無法讀取裝置的開機畫面。 ${error.message}`, 'error');
+  } finally {
+    render();
+  }
+}
+
+function showBootLogoReady(current) {
+  if (!current.logoInfo.dedicated) {
+    message('logo-status', '裝置仍使用舊的 Flash 分區表，開機畫面只有 64 KB 空間，適合靜態圖或短動畫。' +
+      '透過 USB 有線更新或重新燒錄韌體後，可擴充到 704 KB。', 'warning');
+  } else {
+    message('logo-status', bootLogo.hasImage() ? '調整好後按「寫入裝置」。' : '選擇圖片或 GIF 開始編輯。');
+  }
+}
+
+async function refreshBootLogo(current) {
+  try {
+    const info = await current.logo.info();
+    if (info && connection === current && !current.detached) current.logoInfo = info;
+  } catch {
+    // 只用來更新顯示；讀取失敗不影響已完成的動作。
+  }
+}
+
+async function saveBootLogo() {
+  const current = connection;
+  if (busy || !logoReady(current) || !bootLogo.hasImage()) return;
+  const built = bootLogo.build();
+  if (!built || built.file.length > current.logoInfo.capacity) return;
+  busy = { kind: 'logo' };
+  let erased = false;
+  const progress = ui['logo-progress'];
+  progress.value = 0;
+  ui['logo-progress-region'].hidden = false;
+  window.addEventListener('beforeunload', preventExit);
+  message('logo-status', '正在確認裝置狀態…');
+  render();
+  try {
+    await current.logo.upload(built.file, {
+      onStage(stage) {
+        if (stage === 'erasing') erased = true;
+        message('logo-status', {
+          erasing: '正在清除舊的開機畫面…', transferring: '正在傳送開機畫面… 0%', verifying: '裝置正在驗證開機畫面…',
+        }[stage]);
+      },
+      onProgress(written, total) {
+        const percent = Math.min(99, Math.floor(written * 100 / total));
+        progress.value = percent;
+        message('logo-status', `正在傳送開機畫面… ${percent}%`);
+      },
+    });
+    progress.value = 100;
+    await refreshBootLogo(current);
+    message('logo-status', '開機畫面已寫入裝置，下次開機時顯示。', 'success');
+  } catch (error) {
+    if (connection === current && !current.detached) {
+      const fallback = erased ? ' 原本的自訂畫面已清除，裝置暫時會顯示預設開機畫面。' : '';
+      message('logo-status', `寫入失敗。 ${error.message}${fallback}`, 'error');
+      await refreshBootLogo(current);
+    } else {
+      message('notice', '寫入開機畫面時裝置已中斷連線。重新連線後請再寫入一次。', 'error');
+    }
+  } finally {
+    busy = undefined;
+    ui['logo-progress-region'].hidden = true;
+    window.removeEventListener('beforeunload', preventExit);
+    render();
+  }
+}
+
+async function restoreBootLogo() {
+  const current = connection;
+  if (busy || !logoReady(current) || !current.logoInfo.installed) return;
+  if (!window.confirm('要清除裝置上的自訂開機畫面，恢復預設畫面嗎？')) return;
+  busy = { kind: 'logo' };
+  message('logo-status', '正在恢復預設開機畫面…');
+  render();
+  try {
+    await current.logo.erase();
+    await refreshBootLogo(current);
+    message('logo-status', '已恢復預設開機畫面。', 'success');
+  } catch (error) {
+    if (connection === current && !current.detached) message('logo-status', error.message, 'error');
+  } finally {
+    busy = undefined;
+    render();
+  }
+}
+
 function showProgress(stage, written = 0, total = 0) {
   progressStage = stage;
   if (stage === 'preparing') progressPercent = 0;
@@ -345,7 +506,12 @@ async function connect(kind, { usbPort, inspectFirmware = false } = {}) {
     message('notice', '');
     render();
     ui['hub-views'].focus({ preventScroll: true });
-    await Promise.all([checkRelease(current), ...(kind === 'ble' || current.configuration ? [readConfiguration(current)] : [])]);
+    // 設定與開機畫面共用同一條藍牙或 USB 連線，依序讀取。
+    const readDevice = async () => {
+      await readConfiguration(current);
+      await readBootLogo(current);
+    };
+    await Promise.all([checkRelease(current), ...(kind === 'ble' || current.configuration ? [readDevice()] : [])]);
     if (inspectFirmware && connection === current && !current.detached && current.releaseState !== 'available') {
       await closeConnection(current, true);
       if (connection === current) message('notice', '已讀取裝置版本。使用 USB 設定前，請確認裝置已開機，再重新連線。');
@@ -610,6 +776,24 @@ ui['palette-import'].addEventListener('change', async () => {
 });
 ui['palette-form'].addEventListener('submit', event => { event.preventDefault(); saveConfiguration('palette'); });
 ui['settings-form'].addEventListener('submit', event => { event.preventDefault(); saveConfiguration('settings'); });
+ui['logo-form'].addEventListener('submit', event => { event.preventDefault(); saveBootLogo(); });
+ui['logo-restore'].addEventListener('click', restoreBootLogo);
+ui['logo-reset'].addEventListener('click', () => {
+  bootLogo.reset();
+  message('logo-status', '已重設構圖與色彩調整。');
+});
+bootLogo.onFile(async file => {
+  message('logo-status', '正在載入圖片…');
+  try {
+    await bootLogo.load(file);
+    message('logo-status', logoReady(connection) ? '調整好後按「寫入裝置」。' :
+      `調整好後，連線 ${LOGO_FIRST_VERSION} 以上的 BPX PRO 即可寫入。`);
+  } catch (error) {
+    message('logo-status', error.message, 'error');
+  }
+  render();
+});
 
 if (!bluetoothReady && !usbReady) message('notice', UNSUPPORTED_BROWSER_NOTICE, 'warning');
+message('logo-status', `選擇圖片或 GIF 開始編輯。連線 ${LOGO_FIRST_VERSION} 以上的 BPX PRO 後即可寫入裝置。`);
 render();
