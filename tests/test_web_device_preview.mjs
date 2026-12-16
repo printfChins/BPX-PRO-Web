@@ -142,6 +142,8 @@ class FakePreviewFirmware {
   shown = null;
   stored = null;
   commands = [];
+  // 接下來幾次 HASH 回覆 BUSY，模擬裝置暫時忙碌。
+  busyHashes = 0;
 
   status(code, id, result = 0) {
     const reply = new Uint8Array(20);
@@ -164,7 +166,13 @@ class FakePreviewFirmware {
     if (opcode !== 16) this.commands.push(opcode);
     switch (opcode) {
       case 1: return this.status(packet[0], id);
-      case 2: this.previewing = true; return this.status(packet[0], id);
+      case 2:
+        if (this.busyHashes > 0) {
+          this.busyHashes--;
+          return this.status(packet[0], id, 2);
+        }
+        this.previewing = true;
+        return this.status(packet[0], id);
       case 3:
         this.buffer = new Uint8Array(view.getUint32(2, true));
         if (this.buffer.length > this.capacity) return this.status(packet[0], id, 4);
@@ -240,12 +248,72 @@ test('a truncated boot logo preview is not committed and the device ends the pre
   assert.equal(firmware.commands.at(-1), 7);
   assert.equal(firmware.stored, null);
 
-  // 裝置自行結束預覽（例如逾時）時，網頁也結束預覽。
+  // 裝置自行結束預覽（例如逾時）時，網頁重新傳送目前的畫面，預覽持續到使用者結束。
   await preview.start(file);
   firmware.previewing = false;
+  firmware.shown = null;
   await wait(30);
+  assert.equal(preview.active, true);
+  assert.equal(firmware.previewing, true);
+  assert.equal(decodeBootLogo(firmware.shown).frames.length, 3);
+  assert.deepEqual(lost, []);
+  await preview.stop();
+});
+
+test('a boot logo preview keeps following edits through occasional failures', async () => {
+  const firmware = new FakePreviewFirmware();
+  const retries = [];
+  const lost = [];
+  const preview = new LogoPreview(new BootLogoClient(previewLink(firmware)), {
+    heartbeatMs: 1000, retryMs: 5, onRetry: error => retries.push(error), onLost: error => lost.push(error),
+  });
+  await preview.start(encodeBootLogo(frames(1)));
+
+  // 一次失敗後自動重送，不必再按一次預覽。
+  firmware.busyHashes = 1;
+  const second = encodeBootLogo(frames(2));
+  await preview.update(second);
+  assert.equal(retries.length, 1);
+  assert.equal(preview.active, true);
+  await wait(30);
+  assert.deepEqual(firmware.shown, second);
+  assert.equal(preview.shown.source, second);
+
+  // 連續失敗才結束預覽。
+  firmware.busyHashes = 10;
+  await preview.update(encodeBootLogo(frames(3)));
+  await wait(50);
   assert.equal(preview.active, false);
-  assert.match(lost[0].message, /結束預覽/);
+  assert.equal(lost.length, 1);
+  assert.equal(firmware.previewing, false);
+});
+
+test('edits made while the first preview file is sent follow right after it', async () => {
+  const firmware = new FakePreviewFirmware();
+  const preview = new LogoPreview(new BootLogoClient(previewLink(firmware)), { heartbeatMs: 1000 });
+  const first = encodeBootLogo(frames(1));
+  const edited = encodeBootLogo(frames(2));
+  const starting = preview.start(first);
+  assert.equal(preview.active, true);
+  await preview.update(edited);
+  await starting;
+  await wait(20);
+  assert.deepEqual(firmware.shown, edited);
+  assert.equal(preview.shown.source, edited);
+  await preview.stop();
+});
+
+test('stopping while the first preview file is sent ends the preview on the device', async () => {
+  const firmware = new FakePreviewFirmware();
+  const preview = new LogoPreview(new BootLogoClient(previewLink(firmware)), { heartbeatMs: 5 });
+  const starting = preview.start(encodeBootLogo(frames(1)));
+  await preview.stop();
+  await starting;
+  assert.equal(preview.active, false);
+  assert.equal(firmware.previewing, false);
+  assert.equal(firmware.commands.at(-1), 7);
+  await wait(20);
+  assert.equal(firmware.commands.at(-1), 7);
 });
 
 test('firmware without the preview channel is reported as unsupported', async () => {

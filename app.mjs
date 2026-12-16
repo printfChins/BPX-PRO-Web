@@ -16,7 +16,7 @@ import {
   BootLogoClient, connectBleLogoLink, LOGO_FIRST_VERSION, LOGO_PREVIEW_FIRST_VERSION,
 } from './boot-logo.mjs?v=20261216-device-preview';
 import { createBootLogoEditor } from './boot-logo-editor.mjs?v=20261216-device-preview';
-import { LogoPreview } from './logo-preview.mjs?v=20261216-device-preview';
+import { LogoPreview } from './logo-preview.mjs?v=20261216-live-preview';
 import { collectElements, createSettingField, panelButtons, showMessage, showPanel } from './hub.mjs?v=20261216-unified-hub';
 
 const ui = collectElements([
@@ -76,6 +76,8 @@ const formatBytes = bytes => bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toF
 
 function selectPanel(panel) {
   showPanel(panels, panel);
+  // 離開開機畫面設定就結束裝置預覽，裝置回到一般畫面。
+  if (panel !== 'logo') void leaveLogoPreview();
 }
 
 function isConnected(current) {
@@ -112,7 +114,8 @@ function renderBootLogo(current) {
   const size = summary?.size ?? null;
   const tooLarge = size !== null && capacity > 0 && size > capacity;
   const previewing = Boolean(current?.logoPreview?.active);
-  bootLogo.setBusy(Boolean(busy));
+  // 開始預覽時第一個檔案可能要傳好幾秒，期間仍可調整，傳完後會接著送出最新的畫面。
+  bootLogo.setBusy(Boolean(busy) && busy.kind !== 'logo-preview');
   ui['logo-save'].disabled = !ready || Boolean(busy) || size === null || tooLarge;
   ui['logo-restore'].disabled = !ready || Boolean(busy) || !current.logoInfo.installed;
   ui['logo-preview'].hidden = !ready;
@@ -482,6 +485,10 @@ function logoPreviewOf(current) {
       message('logo-status', logoPreviewStatus(shown), shown.truncated ? 'warning' : 'success');
       render();
     },
+    onRetry(error) {
+      if (connection !== current || current.detached || busy?.kind === 'logo') return;
+      message('logo-status', `更新裝置預覽失敗，正在重試… ${error.message}`, 'warning');
+    },
     onLost(error) {
       if (connection !== current || current.detached) return;
       message('logo-status', `裝置預覽已結束。 ${error.message}`, 'error');
@@ -489,6 +496,21 @@ function logoPreviewOf(current) {
     },
   });
   return current.logoPreview;
+}
+
+// 寫入裝置時由寫入流程結束預覽；開始預覽途中離開也會結束。
+async function leaveLogoPreview() {
+  const current = connection;
+  const preview = current?.logoPreview;
+  if (!preview?.active || busy?.kind === 'logo') return;
+  message('logo-status', '已離開開機畫面設定，裝置預覽已結束。網頁上的調整仍保留。');
+  render();
+  try {
+    await preview.stop();
+  } catch {
+    // 裝置沒收到結束命令時，15 秒後也會自行結束預覽。
+  }
+  render();
 }
 
 function updateLogoPreview() {
