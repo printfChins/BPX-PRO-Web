@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import { writeBleCommand } from '../ble-write.mjs';
 import { connectBpxBluetooth } from '../bpx/transport.mjs';
 import { BPX_PRO_TARGET, OTA_SERVICE, OtaClient } from '../ota.mjs';
-import { SETTINGS_SERVICE } from '../settings.mjs';
+import { BPX_PARAMETERS, SETTINGS_SERVICE } from '../settings.mjs';
+import { BpxUsbPort } from './helpers/bpx-usb-port.mjs';
 
 const uuid = suffix => `c75700${suffix}-9040-4c7b-87b1-086ef858ace7`;
 const text = value => new DataView(new TextEncoder().encode(value).buffer);
@@ -57,7 +58,9 @@ function bpx({ target, otaVersion, missing = new Error('Characteristic not found
   const request = { async [write](packet) {
     events.push(`settings ${packet[2]}`);
     const frame = new DataView(new ArrayBuffer(20));
-    for (const [i, byte] of [0xc2, 1, packet[2], packet[3], 0, packet[4]].entries()) frame.setUint8(i, byte);
+    // SAVE 直接回覆 SAVED，其他命令回覆 OK。
+    const result = packet[2] === 3 ? 2 : 0;
+    for (const [i, byte] of [0xc2, 1, packet[2], packet[3], result, packet[4]].entries()) frame.setUint8(i, byte);
     frame.setUint8(15, 30);
     response.value = frame;
     response.dispatchEvent(new Event('characteristicvaluechanged'));
@@ -241,7 +244,7 @@ test('a missing OTA service does not block compatible settings or force a discon
 });
 
 for (const [version, maxField] of [['V1.2', 4], ['V1.3', 4], ['V1.4', 4], ['V1.4.2', 4],
-  ['V1.4.4', 9], ['V1.5.1', 9], ['V1.5.2', 11]]) {
+  ['V1.4.4', 9], ['V1.5.1', 9], ['V1.5.2', 11], ['V2.0.1', 11], ['V2.1.0', 12]]) {
   test(`BPX ${version} never requests fields added by later firmware`, async () => {
     const { device, events } = bpx({ version, enumerate: false, legacyWrites: true });
     if (maxField === 4) device.name = 'BEYBLADE_TOOL_BRD_012F';
@@ -274,7 +277,7 @@ test('rejected writes are never replayed through the legacy browser API', async 
   assert.equal(repeated, false);
 });
 
-async function workspace(t, device) {
+async function workspace(t, device, { usbPort, confirm = () => true } = {}) {
   class Field {
     dataset = {};
     listeners = {};
@@ -288,6 +291,8 @@ async function workspace(t, device) {
     focus() {}
   }
   const fields = {};
+  const created = [];
+  const confirms = [];
   const field = id => fields[id] ??= new Field();
   const settings = field('settings');
   settings.dataset.panel = 'settings';
@@ -295,14 +300,27 @@ async function workspace(t, device) {
   const options = [];
   const globals = {
     document: {
-      createElement: () => new Field(),
+      createElement: tag => {
+        const element = new Field();
+        element.tag = tag;
+        created.push(element);
+        return element;
+      },
       getElementById: field,
       querySelectorAll: selector => selector === '[data-panel]' ? [settings] : [],
     },
     isSecureContext: true,
     Option: class { constructor(label, value) { Object.assign(this, { label, value }); options.push(this); } },
     fetch: async () => Response.json({ target: 'BRD_BPX_OTA_IMAGE_V1_C3', files: [] }),
-    navigator: { bluetooth: { requestDevice: async () => { picks++; return device; } } },
+    navigator: {
+      bluetooth: { requestDevice: async () => { picks++; return device; } },
+      ...(usbPort && { serial: { requestPort: async () => usbPort } }),
+    },
+    window: {
+      confirm: text => { confirms.push(text); return confirm(text); },
+      addEventListener() {},
+      removeEventListener() {},
+    },
   };
   for (const [key, value] of Object.entries(globals)) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -318,8 +336,16 @@ async function workspace(t, device) {
     t.mock.timers.tick(ms);
     await new Promise(resolve => setImmediate(resolve));
   };
-  return { field, settings, tick, picks: () => picks, options };
+  // 參數欄位依 BPX_PARAMETERS 的順序建立，有選項的參數使用 select。
+  const select = id => created.filter(element => element.tag === 'select')[
+    BPX_PARAMETERS.filter(parameter => parameter.options).findIndex(parameter => parameter.id === id)];
+  return { field, settings, tick, picks: () => picks, options, select, confirms };
 }
+
+const settle = async () => {
+  for (let i = 0; i < 40; i++) await new Promise(resolve => setImmediate(resolve));
+};
+const submit = field => field('settings-form').listeners.submit({ preventDefault() {} });
 
 test('BPX device picker opens the workspace before any discovery and only reads parameters on demand', async t => {
   const { device, events } = bpx({ subscribeError: new Error('Unavailable') });
@@ -495,4 +521,93 @@ test('a transient initial GATT failure retries the same selection, never a permi
   assert.equal(attempts, 3);
   assert.match(field('notice').textContent, /建立藍牙連線.*SecurityError/);
   assert.deepEqual(events, ['connected', 'disconnected']);
+});
+
+test('USB parameter settings identify the BPX and warn before disabling Bluetooth', async t => {
+  const { device } = bpx();
+  const port = new BpxUsbPort();
+  let answer = false;
+  const { field, settings, select, confirms } = await workspace(t, device, { usbPort: port, confirm: () => answer });
+  await field('connect-usb').click();
+  assert.equal(settings.hidden, false);
+  settings.click();
+  await settle();
+  assert.equal(field('device-version').textContent, 'V2.1.0');
+  assert.equal(field('connection-status').textContent, '已連線');
+  assert.equal(field('settings-connect').hidden, true);
+  assert.deepEqual(port.requests, [0x30, 0x31]);
+  const bluetooth = select(9);
+  assert.equal(bluetooth.value, '0');
+  assert.equal(bluetooth.disabled, false);
+
+  bluetooth.value = '1';
+  field('settings-form').listeners.input();
+  assert.equal(field('settings-save').disabled, false);
+  await submit(field);
+  assert.equal(confirms.length, 1);
+  assert.match(confirms[0], /USB 有線/);
+  assert.match(field('settings-status').textContent, /已取消/);
+  assert.equal(port.values.get(9), 0);
+  assert.deepEqual(port.requests, [0x30, 0x31]);
+
+  answer = true;
+  await submit(field);
+  await settle();
+  assert.equal(confirms.length, 2);
+  assert.equal(port.values.get(9), 1);
+  assert.match(field('settings-status').textContent, /藍牙已停用/);
+
+  // 改回啟用不需要確認。
+  bluetooth.value = '0';
+  field('settings-form').listeners.input();
+  await submit(field);
+  await settle();
+  assert.equal(confirms.length, 2);
+  assert.equal(port.values.get(9), 0);
+  assert.match(field('settings-status').textContent, /藍牙已重新啟用/);
+
+  field('back-to-connect').click();
+  await settle();
+  assert.equal(port.requests.at(-1), 0x32);
+  assert.equal(port.closed, 1);
+});
+
+test('USB parameter settings name a BPX PRO instead of writing to it', async t => {
+  const { device } = bpx();
+  const port = new BpxUsbPort({ identity: 'V1.1.0' });
+  const { field, settings } = await workspace(t, device, { usbPort: port });
+  await field('connect-usb').click();
+  settings.click();
+  await settle();
+  assert.match(field('settings-status').textContent, /BPX PRO/);
+  assert.equal(field('settings-connect').hidden, false);
+  assert.deepEqual(port.requests, [0x30]);
+  assert.equal(port.closed, 1);
+});
+
+test('disabling Bluetooth over Bluetooth warns first and does not reconnect after the BPX drops the link', async t => {
+  const { device, events } = bpx({ version: 'V2.1.0' });
+  const { field, settings, tick, select, confirms } = await workspace(t, device);
+  await field('connect-ble').click();
+  await tick(1500);
+  settings.click();
+  await new Promise(resolve => setImmediate(resolve));
+  await settle();
+  const bluetooth = select(9);
+  assert.equal(bluetooth.value, '0');
+  bluetooth.value = '1';
+  field('settings-form').listeners.input();
+  await submit(field);
+  await settle();
+  assert.equal(confirms.length, 1);
+  assert.match(confirms[0], /這次藍牙連線也會中斷/);
+  assert.ok(events.includes('settings 3'));
+  assert.match(field('settings-status').textContent, /已停用藍牙/);
+  const writes = events.length;
+
+  device.gatt.disconnect();
+  await tick(6000);
+  assert.match(field('notice').textContent, /已停用藍牙/);
+  assert.equal(field('retry-ble').hidden, true);
+  assert.deepEqual(events.slice(writes), ['disconnected']);
 });

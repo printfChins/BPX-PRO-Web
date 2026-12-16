@@ -32,11 +32,14 @@ export const BPX_PARAMETERS = [
   { id: 3, label: '結束判定', unit: '%', min: 1, max: 100, step: 1 },
   { id: 6, label: '鎖定時間', unit: 'ms', min: 1000, max: 10000, step: 1 },
   { id: 4, label: '充電時關閉藍牙', min: 0, max: 1, step: 1, options: [[0, '關閉'], [1, '開啟']] },
+  { id: 9, label: '藍牙功能', min: 0, max: 1, step: 1, options: [[0, '啟用'], [1, '停用']] },
   { id: 8, label: '螢幕顯示方向', min: 0, max: 1, step: 1, options: [[0, '正向'], [1, '反向（180°）']] },
   { id: 5, label: '電池容量', unit: 'mAh', min: 100, max: 5000, step: 1 },
   { id: 7, label: '充電補償電流', unit: 'mA', min: 10, max: 1000, step: 1 },
 ];
-const bpxExtendedParameters = [[5, '8'], [6, '9'], [7, 'a'], [8, 'b']];
+// 一代 BPX V2.1.0 起可停用藍牙。經由藍牙讀到的生效值一定是 0。
+export const BPX_BLUETOOTH_DISABLED = 9;
+const bpxExtendedParameters = [[5, '8'], [6, '9'], [7, 'a'], [8, 'b'], [9, 'c']];
 
 function accept(reply, expected) {
   const code = reply.getUint8(4);
@@ -79,6 +82,14 @@ export class SettingsClient {
   async readSettings() {
     if (!this.#readOptional) {
       const result = accept(await this.#exchange(USB_SETTINGS.read), status.ok);
+      // 一代 BPX 的 USB 讀值一次回傳全部生效值。
+      if (this.#bpx) {
+        return new Map([
+          [1, result.getUint8(6)], [2, result.getUint16(7, true)], [3, result.getUint8(9)], [4, result.getUint8(10)],
+          [5, result.getUint16(11, true)], [6, result.getUint16(13, true)], [7, result.getUint16(15, true)],
+          [8, result.getUint8(17)], [9, result.getUint8(18)],
+        ]);
+      }
       return new Map([[3, result.getUint8(10)], [5, result.getUint8(6)], [6, result.getUint8(7)], [7, result.getUint16(8, true)]]);
     }
     const result = accept(await this.#exchange(command.read), status.ok);

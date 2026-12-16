@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { connectUsbConfiguration as connect } from '../usb-settings.mjs';
+import { BpxUsbPort } from './helpers/bpx-usb-port.mjs';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -142,5 +143,46 @@ test('an application stream error is reported even without a physical disconnect
   await observed;
   await assert.rejects(session.configuration.readSettings(), /USB read failed/);
   await session.disconnect();
+  assert.equal(port.closed, 1);
+});
+
+test('a first-generation BPX reads every parameter over USB and can disable Bluetooth', async () => {
+  const port = new BpxUsbPort();
+  const session = await connect(port, { probeTimeout: 20, product: 'bpx' });
+  try {
+    assert.equal(session.version, 'V2.1.0');
+    assert.equal(session.transfer, undefined);
+    assert.deepEqual(await session.configuration.readSettings(), port.values);
+    await session.configuration.saveParameters([[9, 1], [3, 40]]);
+    assert.deepEqual(port.requests.slice(-4), [5, 2, 2, 3]);
+    const saved = await session.configuration.readSettings();
+    assert.equal(saved.get(9), 1);
+    assert.equal(saved.get(3), 40);
+    await assert.rejects(session.configuration.saveParameters([[9, 2]]), /範圍/);
+  } finally {
+    await session.disconnect();
+  }
+  assert.equal(port.requests.at(-1), 0x32);
+  assert.equal(port.closed, 1);
+});
+
+test('each product page refuses the other generation over USB before any settings command', async () => {
+  const bpx = new BpxUsbPort();
+  await assert.rejects(connect(bpx, { probeTimeout: 20 }), /一代 BPX/);
+  assert.deepEqual(bpx.requests, [0x30]);
+  assert.equal(bpx.closed, 1);
+
+  const pro = new FakePort();
+  await assert.rejects(connect(pro, { probeTimeout: 20, product: 'bpx' }), /BPX PRO/);
+  assert.deepEqual(pro.requests, [0x30]);
+  assert.equal(pro.closed, 1);
+
+  const garbled = new BpxUsbPort({ identity: 'BPX 2.1' });
+  await assert.rejects(connect(garbled, { probeTimeout: 20, product: 'bpx' }), /一代 BPX 韌體版本/);
+});
+
+test('first-generation firmware without USB settings times out and releases the port', async () => {
+  const port = new BpxUsbPort({ running: false });
+  assert.equal(await connect(port, { probeTimeout: 8, probeAttempts: 1, product: 'bpx' }), null);
   assert.equal(port.closed, 1);
 });

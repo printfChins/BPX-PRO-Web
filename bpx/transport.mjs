@@ -1,8 +1,9 @@
 import {
   discoverOtaChannels, OTA_SERVICE, OTA_TARGET_CHARACTERISTIC, OTA_VERSION_CHARACTERISTIC, OtaClient,
 } from '../ota.mjs?v=20261215-usb-force';
-import { SETTINGS_SERVICE, SettingsClient } from '../settings.mjs?v=20261216-bpx-trigger';
+import { SETTINGS_SERVICE, SettingsClient } from '../settings.mjs?v=20261216-bpx-usb-settings';
 import { confirmUnverifiedDevice, findDeviceProblem, flashUsbFirmware } from '../usb.mjs?v=20261216-boot-logo';
+import { connectUsbConfiguration } from '../usb-settings.mjs?v=20261216-bpx-usb-settings';
 import { withUsbSerialJtagPort } from '../usb-serial.mjs?v=20261210-usb-flash';
 import { BPX_TARGET, compareBpxVersions, inspectBpxImage, inspectBpxUsbDevice } from './firmware.mjs?v=20261216-boot-logo';
 
@@ -145,9 +146,14 @@ class BpxLink {
   async openSettings() {
     const { version } = await this.#identify(false);
     const lastBpxField = !version || compareBpxVersions(version, 'V1.4.4') < 0 ? 4 :
-      compareBpxVersions(version, 'V1.5.2') < 0 ? 9 : 11;
+      compareBpxVersions(version, 'V1.5.2') < 0 ? 9 : compareBpxVersions(version, 'V2.1.0') < 0 ? 11 : 12;
     return SettingsClient.connect(this.#device, { bpx: true, lastBpxField });
   }
+}
+
+// USB 參數設定（V2.1.0 起）。裝置沒有回應時回傳 null；回報為 BPX PRO 時拋出錯誤。
+export function connectBpxUsbSettings(port, options = {}) {
+  return connectUsbConfiguration(port, { ...options, product: 'bpx' });
 }
 
 // The image is always validated. A board that cannot be identified is flashed only after confirmUnverified agrees.

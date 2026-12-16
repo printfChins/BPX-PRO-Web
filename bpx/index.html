@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta name="theme-color" content="#0e1014">
-  <meta name="description" content="更新一代 BPX 韌體，或透過藍牙調整裝置參數。">
+  <meta name="description" content="更新一代 BPX 韌體，或透過 USB 有線、藍牙調整裝置參數。">
   <title>BPX 韌體更新｜BPX 裝置中心</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="../style.css?v=20261216-boot-logo">
   <script type="module" src="../products.mjs?v=20261216-unified-hub"></script>
-  <script type="module" src="./app.mjs?v=20261216-boot-logo"></script>
+  <script type="module" src="./app.mjs?v=20261216-bpx-usb-settings"></script>
 </head>
 <body>
   <main class="shell">
@@ -73,12 +73,14 @@
           <div class="help-copy">
             <p>使用 USB 資料線接上 BPX。燒入最新版時，請在瀏覽器清單選擇 <kbd>USB JTAG/serial debug unit</kbd>。</p>
             <p>USB 完整燒錄會清除裝置設定與紀錄。如需指定版本或本機 4 MB 完整映像，可選「USB 有線」。</p>
+            <p>V2.1.0 起也能用 USB 有線修改裝置參數：選「USB 有線」後切到「裝置參數」。藍牙停用時，只能用這個方式重新啟用。</p>
           </div>
         </details>
         <details>
           <summary>藍牙連線</summary>
           <div class="help-copy">
             <p>請先中斷其他手機與 BPX 的連線，再選擇裝置。部分舊版韌體不提供版本號，連線後仍可使用裝置支援的功能。</p>
+            <p>找不到裝置時，請看 OLED 右下角是否顯示 <kbd>BLE OFF</kbd>。藍牙已停用或充電時關閉藍牙，請改用 USB 有線。</p>
           </div>
         </details>
       </section>
@@ -173,6 +175,7 @@
               <footer class="panel-foot">
                 <p class="status-line" id="settings-status" role="status"></p>
                 <div class="actions">
+                  <button class="button secondary" id="settings-connect" type="button" hidden>連線 USB</button>
                   <button class="button primary" id="settings-save" type="submit" disabled>儲存設定</button>
                 </div>
               </footer>

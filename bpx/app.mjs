@@ -1,12 +1,14 @@
 import { UNSUPPORTED_BROWSER_NOTICE } from '../connection-notice.mjs';
 import { SLOT_SIZE } from '../ota.mjs?v=20261215-usb-force';
-import { BPX_PARAMETERS } from '../settings.mjs?v=20261216-bpx-trigger';
-import { USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261216-boot-logo';
+import { BPX_BLUETOOTH_DISABLED, BPX_PARAMETERS } from '../settings.mjs?v=20261216-bpx-usb-settings';
+import { requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported } from '../usb.mjs?v=20261216-boot-logo';
 import {
   compareBpxVersions, findVersion, FULL_IMAGE_SIZE, inspectBpxImage, listBpxFirmware, loadBpxFirmware,
   loadLatestBpxUsbFirmware,
 } from './firmware.mjs?v=20261216-boot-logo';
-import { connectBpxBluetooth, flashBpxUsb, requestBpxBluetooth } from './transport.mjs?v=20261216-boot-logo';
+import {
+  connectBpxBluetooth, connectBpxUsbSettings, flashBpxUsb, requestBpxBluetooth,
+} from './transport.mjs?v=20261216-bpx-usb-settings';
 import { collectElements, createSettingField, panelButtons, showMessage } from '../hub.mjs?v=20261216-unified-hub';
 
 const ui = collectElements([
@@ -16,6 +18,7 @@ const ui = collectElements([
   'usb-note', 'progress-region', 'update-progress', 'progress-text', 'start-update', 'cancel-update',
   'flash-firmware', 'cancel-flash', 'flash-progress-region', 'flash-progress', 'flash-status',
   'hub-views', 'panel-firmware', 'panel-settings', 'settings-form', 'settings-fields', 'settings-status', 'settings-save',
+  'settings-connect',
 ]);
 const sourceButtons = [...document.querySelectorAll('[data-source]')];
 const viewButtons = panelButtons();
@@ -39,6 +42,15 @@ const writeStarted = stage => ['writing', 'verifying', 'restarting'].includes(st
 // USB flashing must stay possible on a board that cannot be identified, after a warning.
 const confirmUnverified = reason => window.confirm(`${reason}\n\n仍要清除整個 Flash 並燒錄一代 BPX 韌體嗎？` +
   '若這台不是一代 BPX，燒錄後將無法正常使用，需改到對應產品的頁面重新燒錄。');
+// BPX 沒有按鍵：停用藍牙後只能用 USB 有線連到本頁重新啟用，儲存前一定要使用者確認。
+const bluetoothWarning = {
+  ble: '儲存後 BPX 會立即關閉藍牙，這次藍牙連線也會中斷。\n\n' +
+    '停用後手機 App 與藍牙韌體更新都無法連線，OLED 右下角顯示 BLE OFF。' +
+    'BPX 沒有按鍵，之後只能用電腦以 USB 有線連到本頁，把「藍牙功能」改回「啟用」。\n\n確定要停用藍牙嗎？',
+  usb: '停用後 BPX 會關閉藍牙，手機 App 與藍牙韌體更新都無法連線，OLED 右下角顯示 BLE OFF。\n\n' +
+    'BPX 沒有按鍵，之後只能用 USB 有線連到本頁，把「藍牙功能」改回「啟用」。\n\n確定要停用藍牙嗎？',
+};
+const bluetoothDisabledNotice = 'BPX 已停用藍牙，藍牙連線已中斷。要重新啟用，請用 USB 有線連到本頁的「裝置參數」。';
 let session;
 let connecting = false;
 let listed;
@@ -58,7 +70,7 @@ function makeParameterField(parameter) {
 
 // Older firmware rejects newer option values, so they stay unavailable unless the device already uses them.
 function syncChoices(current, id, choices) {
-  const version = current?.link?.firmwareVersion;
+  const version = current?.link?.firmwareVersion ?? current?.version;
   for (const { option, value, minVersion } of choices) {
     const supported = !minVersion || value === current?.parameters?.get(id) ||
       Boolean(version && compareBpxVersions(version, minVersion) >= 0);
@@ -102,10 +114,11 @@ function render() {
   const selected = selection();
   const version = selected?.version ?? (selected === latestUsb?.release ? latestUsb?.version : null);
   const connected = session?.link?.connected;
+  const usbLinked = usb && Boolean(session.usbSettings);
   const recovering = session?.reconnecting || session?.reconnectTimer != null;
   const readingVersion = session?.readingVersion;
-  const settingsVisible = ble && session.view === 'settings';
-  const canEdit = settingsVisible && connected && session.parameters &&
+  const settingsVisible = Boolean(session) && session.view === 'settings';
+  const canEdit = settingsVisible && (connected || usbLinked) && session.parameters &&
     !session.settingsOperation && !update && !session.finished;
   const homeBusy = connecting || Boolean(factoryFlash);
   ui['device-picker'].hidden = Boolean(session);
@@ -120,28 +133,28 @@ function render() {
 
   ui['device-name'].textContent = session?.device?.name || 'BPX';
   ui['device-transport'].textContent = usb ? 'USB 有線' : session ? '藍牙' : '—';
-  ui['connection-status'].dataset.connected = String(Boolean(connected));
-  ui['connection-status'].textContent = connected ? '已連線' : recovering ? '重新連線中…' :
+  ui['connection-status'].dataset.connected = String(Boolean(connected || usbLinked));
+  ui['connection-status'].textContent = connected || usbLinked ? '已連線' : recovering ? '重新連線中…' :
     ble ? '已斷線' : session?.usbDevice ? '已檢查' : '尚未連線';
   ui['device-version'].textContent = ble
     ? (session.link.firmwareVersion || (session.link.legacy ? '舊版' : readingVersion ? '讀取中…' : '—'))
     : session?.version || (session?.usbDevice?.blank ? '空白裝置' : '—');
   ui['selected-version'].textContent = version ?? (selected ? '讀取後確認' : '—');
-  ui['retry-ble'].hidden = !ble || Boolean(session.finished || recovering ||
+  ui['retry-ble'].hidden = !ble || Boolean(session.finished || session.bluetoothDisabled || recovering ||
     (connected && (session.link.firmwareVersion || session.link.legacy || session.versionTimer != null || readingVersion)));
   ui['retry-ble'].disabled = Boolean(update || session?.settingsOperation);
   ui['retry-ble'].textContent = connected ? '重新讀取版本' : '重新連線';
   ui['back-to-connect'].disabled = Boolean(update || session?.reconnecting || session?.settingsOperation === 'saving');
-  ui['back-to-connect'].textContent = connected ? '中斷連線' : '返回連線';
+  ui['back-to-connect'].textContent = connected || usbLinked ? '中斷連線' : '返回連線';
 
   ui['panel-firmware'].hidden = settingsVisible;
   ui['panel-settings'].hidden = !settingsVisible;
-  // USB 只提供完整燒錄，參數設定分頁只在藍牙連線時出現。
+  // 藍牙與 USB 都可設定參數；USB 在切到參數分頁後才開啟序列連線。
   for (const button of viewButtons) {
     const panel = button.dataset.panel;
     button.setAttribute('aria-pressed', String(panel === (settingsVisible ? 'settings' : 'firmware')));
-    button.hidden = panel !== 'firmware' && !ble;
-    button.disabled = Boolean(update) || (panel !== 'firmware' && Boolean(readingVersion || !connected));
+    button.hidden = panel !== 'firmware' && !session;
+    button.disabled = Boolean(update) || (panel !== 'firmware' && ble && Boolean(readingVersion || !connected));
   }
   for (const [id, { row, input, choices }] of parameterFields) {
     row.hidden = !session?.parameters?.has(id) || (id === 2 && parameterFields.get(1).input.value !== '1');
@@ -149,6 +162,8 @@ function render() {
     syncChoices(session, id, choices);
   }
   ui['settings-save'].hidden = !session?.parameters;
+  ui['settings-connect'].hidden = !usb || usbLinked;
+  ui['settings-connect'].disabled = Boolean(update || session?.settingsOperation || session?.finished);
   ui['settings-save'].disabled = !canEdit || !ui['settings-form'].checkValidity() || !parameterChanges(session).length;
 
   for (const button of sourceButtons) {
@@ -384,7 +399,12 @@ function handleDisconnect(current) {
   current.configuration = undefined;
   current.parameters = undefined;
   message('settings-status', '');
-  if (!update && !current.finished) {
+  if (current.bluetoothDisabled) {
+    // 裝置照設定關閉藍牙，不自動重新連線。
+    message('notice', bluetoothDisabledNotice, 'info');
+  } else if (current.disablingBluetooth) {
+    message('notice', '藍牙已中斷。若 BPX 已停用藍牙，請用 USB 有線連到本頁確認設定。', 'warning');
+  } else if (!update && !current.finished) {
     if (!current.settingsOperation && Date.now() < current.recoverUntil) {
       current.recoverUntil = 0;
       message('notice', '藍牙剛連上就中斷，正在嘗試重新連線…', 'warning');
@@ -439,7 +459,15 @@ async function saveParameters(event) {
   const current = session;
   if (!current || ui['settings-save'].disabled) return;
   const edits = parameterChanges(current);
+  const disabling = edits.some(([id, value]) => id === BPX_BLUETOOTH_DISABLED && value === 1);
+  if (disabling && !window.confirm(bluetoothWarning[current.kind])) {
+    message('settings-status', '已取消，設定尚未儲存。');
+    return;
+  }
+  // 經由藍牙停用藍牙：儲存後裝置會中斷這條連線，不再讀回設定。
+  const closesLink = disabling && current.kind === 'ble';
   current.settingsOperation = 'saving';
+  current.disablingBluetooth = closesLink;
   message('settings-status', '正在儲存設定…');
   render();
 
@@ -452,18 +480,85 @@ async function saveParameters(event) {
       await current.configuration.saveParameters(changes);
       acknowledged = true;
     }
+    if (closesLink && acknowledged) {
+      current.bluetoothDisabled = true;
+      if (session === current) message('settings-status', bluetoothDisabledNotice, 'success');
+      return;
+    }
     const saved = acknowledged ? await current.configuration.readSettings() : before;
     if (changes.some(([id, value]) => saved.get(id) !== value)) {
       throw new Error('裝置讀回的參數與這次儲存不一致。');
     }
     if (session !== current) return;
     setParameterValues(current, saved);
-    message('settings-status', acknowledged ? '設定已儲存。' : '設定已同步。', 'success');
+    const enabled = changes.some(([id, value]) => id === BPX_BLUETOOTH_DISABLED && value === 0);
+    message('settings-status', !acknowledged ? '設定已同步。' : enabled ? '設定已儲存，藍牙已重新啟用。' :
+      disabling ? '設定已儲存，藍牙已停用。要重新啟用，請再用 USB 有線連到本頁。' : '設定已儲存。', 'success');
   } catch (error) {
     if (session !== current) return;
-    const savedBeforeDisconnect = acknowledged && !current.link.connected;
+    const savedBeforeDisconnect = acknowledged && current.kind === 'ble' && !current.link.connected;
     message('settings-status', savedBeforeDisconnect ? '裝置已確認儲存。重新連線後可讀取設定。' : error.message,
       savedBeforeDisconnect ? 'success' : 'error');
+  } finally {
+    current.settingsOperation = undefined;
+    current.disablingBluetooth = false;
+    if (session === current) render();
+  }
+}
+
+function usbSettingsLost(current, link) {
+  if (!link || current.usbSettings !== link) return;
+  current.usbSettings = undefined;
+  current.configuration = undefined;
+  current.parameters = undefined;
+  if (session !== current) return;
+  message('settings-status', 'USB 已中斷。重新接上 BPX 後按「連線 USB」。', 'warning');
+  render();
+}
+
+async function closeUsbSettings(current) {
+  const link = current.usbSettings;
+  current.usbSettings = undefined;
+  current.configuration = undefined;
+  current.parameters = undefined;
+  await link?.disconnect().catch(() => {});
+}
+
+// The browser chooser needs a click, so the serial link opens only from the settings view.
+async function connectUsbSettings(current) {
+  if (session !== current || current.kind !== 'usb' || current.usbSettings || current.settingsOperation || update) return;
+  current.settingsOperation = 'connecting';
+  message('settings-status', `請在瀏覽器清單選擇 ${USB_SERIAL_JTAG_NAME}。`);
+  render();
+  let port;
+  let link;
+  try {
+    port = await requestUsbPort();
+    if (session !== current) return;
+    message('settings-status', '正在確認 BPX 型號與韌體版本…');
+    link = await connectBpxUsbSettings(port, { onDisconnect: () => usbSettingsLost(current, link) });
+    if (!link) {
+      message('settings-status', '裝置沒有回應 USB 參數設定。請確認 BPX 已開機，並等 OLED 顯示畫面後重試。' +
+        'V2.1.0 起的韌體才支援，舊版請先在「韌體更新」燒錄最新版。', 'warning');
+      return;
+    }
+    if (session !== current) { await link.disconnect(); return; }
+    current.usbSettings = link;
+    current.configuration = link.configuration;
+    current.version = link.version;
+    message('settings-status', '正在讀取裝置參數…');
+    render();
+    const values = await link.configuration.readSettings();
+    if (session !== current || current.usbSettings !== link) return;
+    setParameterValues(current, values);
+    message('settings-status', values.get(BPX_BLUETOOTH_DISABLED) === 1 ?
+      '這台 BPX 已停用藍牙。要使用手機 App 或藍牙更新，請把「藍牙功能」改為「啟用」。' : '',
+      values.get(BPX_BLUETOOTH_DISABLED) === 1 ? 'warning' : 'info');
+  } catch (error) {
+    if (session === current && current.usbSettings === link) await closeUsbSettings(current);
+    if (session !== current) return;
+    const cancelled = !port && error?.name === 'NotFoundError';
+    message('settings-status', cancelled ? '尚未選擇 USB 裝置。' : error.message, cancelled ? 'info' : 'error');
   } finally {
     current.settingsOperation = undefined;
     if (session === current) render();
@@ -529,6 +624,8 @@ async function startUpdate(event) {
   const onProgress = (written, size) => { ui['update-progress'].value = Math.min(99, 100 * written / size); };
   try {
     if (usb) {
+      // 燒錄要用同一個 USB 連接埠，先關閉參數設定連線。
+      if (current.usbSettings) await closeUsbSettings(current);
       result = await flashBpxUsb(image, {
         signal, onStage: reportStage, onProgress, confirmUnverified,
         onDevice(device) { current.usbDevice = device; current.version = device.version; render(); },
@@ -585,13 +682,20 @@ ui['back-to-connect'].addEventListener('click', () => {
   clearVersionTimer(current);
   clearTimeout(current.reconnectTimer);
   current.link?.disconnect();
+  void closeUsbSettings(current);
   message('notice', '');
   render();
   ui[`connect-${current.kind}`].focus();
 });
 for (const button of viewButtons) button.addEventListener('click', () => {
-  if (session?.kind !== 'ble' || update) return;
+  if (!session || update) return;
   const view = button.dataset.panel;
+  if (session.kind === 'usb') {
+    session.view = view;
+    if (view === 'settings' && !session.finished) void connectUsbSettings(session);
+    render();
+    return;
+  }
   if (view !== 'firmware' && (session.readingVersion || !session.link.connected)) return;
   session.view = view;
   if (session.view === 'settings' && !session.parameters && !session.settingsOperation &&
@@ -613,6 +717,7 @@ ui['firmware-form'].addEventListener('submit', startUpdate);
 ui['cancel-update'].addEventListener('click', () => { if (!update?.locked) update?.controller.abort(); });
 ui['settings-form'].addEventListener('input', render);
 ui['settings-form'].addEventListener('submit', saveParameters);
+ui['settings-connect'].addEventListener('click', () => { if (session) void connectUsbSettings(session); });
 
 if (!usbReady && !bleReady) message('notice', UNSUPPORTED_BROWSER_NOTICE, 'warning');
 if (usbReady) void prepareLatestFirmware();

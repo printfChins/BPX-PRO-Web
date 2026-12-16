@@ -3,9 +3,9 @@ import { DEVICE_NAME, OTA_SERVICE, OtaClient } from './ota.mjs?v=20261215-usb-fo
 import {
   connectUsbDevice, installUsbFirmware, loadUsbImages, loadUsbManifest, requestUsbPort, USB_SERIAL_JTAG_NAME, usbSupported,
 } from './usb.mjs?v=20261216-boot-logo';
-import { connectUsbConfiguration } from './usb-settings.mjs?v=20261216-boot-logo';
+import { connectUsbConfiguration } from './usb-settings.mjs?v=20261216-bpx-usb-settings';
 import { firmwareUpdateState, loadReleaseApplication } from './release.mjs?v=20261216-boot-logo';
-import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs?v=20261216-bpx-trigger';
+import { PARAMETERS, SETTINGS_SERVICE, SettingsClient } from './settings.mjs?v=20261216-bpx-usb-settings';
 import { PALETTE_COLORS, PALETTE_SCHEMA } from './palette.mjs';
 import { createPaletteEditor } from './palette-editor.mjs';
 import { TFT_PREVIEW_FRAMES } from './tft-preview-frames.mjs';
