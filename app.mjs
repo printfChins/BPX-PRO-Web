@@ -29,7 +29,7 @@ const ui = collectElements([
   'preview-scene', 'palette-download', 'palette-upload', 'palette-import',
   'flash-firmware', 'cancel-flash', 'flash-progress', 'flash-progress-region', 'flash-status',
   'panel-logo', 'logo-form', 'logo-save', 'logo-restore', 'logo-reset', 'logo-status', 'logo-progress',
-  'logo-progress-region', 'logo-size', 'logo-duration', 'logo-device', 'logo-usage', 'logo-preview',
+  'logo-progress-region', 'logo-size', 'logo-duration', 'logo-device', 'logo-usage', 'logo-device-preview',
 ]);
 const bluetoothReady = isSecureContext && typeof navigator.bluetooth?.requestDevice === 'function';
 const usbReady = isSecureContext && usbSupported();
@@ -118,12 +118,12 @@ function renderBootLogo(current) {
   bootLogo.setBusy(Boolean(busy) && busy.kind !== 'logo-preview');
   ui['logo-save'].disabled = !ready || Boolean(busy) || size === null || tooLarge;
   ui['logo-restore'].disabled = !ready || Boolean(busy) || !current.logoInfo.installed;
-  ui['logo-preview'].hidden = !ready;
-  ui['logo-preview'].disabled = Boolean(busy) || !supports(current, LOGO_PREVIEW_FIRST_VERSION) ||
+  ui['logo-device-preview'].hidden = !ready;
+  ui['logo-device-preview'].disabled = Boolean(busy) || !supports(current, LOGO_PREVIEW_FIRST_VERSION) ||
     (!previewing && size === null);
-  ui['logo-preview'].textContent = previewing ? '結束裝置預覽' : '在裝置上預覽';
-  ui['logo-preview'].setAttribute('aria-pressed', String(previewing));
-  ui['logo-preview'].title = ready && !supports(current, LOGO_PREVIEW_FIRST_VERSION) ?
+  ui['logo-device-preview'].textContent = previewing ? '結束裝置預覽' : '在裝置上預覽';
+  ui['logo-device-preview'].setAttribute('aria-pressed', String(previewing));
+  ui['logo-device-preview'].title = ready && !supports(current, LOGO_PREVIEW_FIRST_VERSION) ?
     `需 ${LOGO_PREVIEW_FIRST_VERSION} 以上韌體` : '';
   ui['logo-size'].textContent = !summary ? '—' : size === null ? '壓縮中…' :
     formatBytes(size) + (tooLarge ? `（超出可用的 ${formatBytes(capacity)}）` : '');
@@ -984,7 +984,7 @@ ui['palette-form'].addEventListener('submit', event => { event.preventDefault();
 ui['settings-form'].addEventListener('submit', event => { event.preventDefault(); saveConfiguration('settings'); });
 ui['logo-form'].addEventListener('submit', event => { event.preventDefault(); saveBootLogo(); });
 ui['logo-restore'].addEventListener('click', restoreBootLogo);
-ui['logo-preview'].addEventListener('click', toggleLogoPreview);
+ui['logo-device-preview'].addEventListener('click', toggleLogoPreview);
 ui['logo-reset'].addEventListener('click', () => {
   bootLogo.reset();
   message('logo-status', '已重設構圖與色彩調整。');
